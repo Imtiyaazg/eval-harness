@@ -1,0 +1,18 @@
+{
+  "golden": {
+    "path": "test/fixtures/score/golden.jsonl"
+  },
+  "cases": [
+    {
+      "caseId": "zz-99",
+      "status": "ok",
+      "body": {
+        "retrieved": [
+          {
+            "source": "docs/ports.md"
+          }
+        ]
+      }
+    }
+  ]
+}

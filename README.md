@@ -1,7 +1,7 @@
 # eval-harness
 
 A CLI for evaluating LLM-backed systems against a versioned golden set. The first planned target is the rag-bot HTTP
-service. The runner, the golden-set validator and the deterministic generation checks (`score`) are implemented. LLM judging, retrieval metrics, thresholds and diffing are not.
+service. The runner, the golden-set validator and the deterministic generation checks and retrieval metrics (`score`) are implemented. LLM judging, thresholds and diffing are not.
 
 Use Node 24 and pnpm, then run:
 
@@ -116,6 +116,7 @@ Abstained responses skip the citation and mention checks, but still count for ab
 
 ```
 { runId, golden: { path, sha256 },
+  retrieval: { cases, overall, byType },  // hit@1/3/5, MRR and recall per case and group
   generation: {
     overall: Group, byType: { <type>: Group },
     cases: [ { caseId, type, scored, unscoredReason?, abstention?, citation?, mentions? } ],

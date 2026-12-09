@@ -1,0 +1,14 @@
+{
+  "golden": {
+    "path": "test/fixtures/score/malformed/no-such-golden.jsonl"
+  },
+  "cases": [
+    {
+      "caseId": "s-01",
+      "status": "ok",
+      "body": {
+        "retrieved": []
+      }
+    }
+  ]
+}

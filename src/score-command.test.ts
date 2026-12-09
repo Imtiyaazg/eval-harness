@@ -100,6 +100,20 @@ describe('runScore', () => {
     expect(existsSync(join(dir, 'scores.json.tmp'))).toBe(false);
   });
 
+  it('adds retrieval scores beside the generation scores and prints a table', async () => {
+    const withSource = okEntries.map((e) =>
+      e.caseId === 'a'
+        ? { ...e, body: { ...e.body, retrieved: [{ chunkId: 'x.md#1', source: 'x.md' }] } }
+        : e,
+    );
+    await writeResultsFile({ cases: withSource });
+    expect(await runScore([dir], io)).toBe(0);
+    const scores = JSON.parse(await readFile(join(dir, 'scores.json'), 'utf8'));
+    expect(scores.retrieval.cases).toHaveLength(2);
+    expect(scores.retrieval.byType['single-chunk']).toMatchObject({ scored: 1, meanHit1: 1 });
+    expect(out.join('\n')).toContain('hit@1');
+  });
+
   it('uses --golden over the recorded path', async () => {
     const other = join(dir, 'other.jsonl');
     await writeFile(other, goldenText);

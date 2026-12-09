@@ -1,0 +1,14 @@
+{
+  "golden": {
+    "path": "test/fixtures/score/golden.jsonl"
+  },
+  "cases": [
+    {
+      "caseId": "s-01",
+      "status": "ok",
+      "body": {
+        "retrieved": "docs/ports.md"
+      }
+    }
+  ]
+}

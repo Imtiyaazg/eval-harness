@@ -1,4 +1,4 @@
-Status: done, committed to foreman/5-4-score-generation-abstention-citations-requir
+Status: done, PR #12 open from foreman/5-4-score-generation-abstention-citations-requir
 
 # Status: 4 - Score generation: abstention, citations, required mentions
 
@@ -7,7 +7,7 @@ Status: done, committed to foreman/5-4-score-generation-abstention-citations-req
 - Run: Foreman run #67 on `claude-code:sonnet` (simple work items on `claude-code:haiku`); $1.6356 of $50.00 spent
 - Loops used: 0 of 2
 - Gate settings: gate A passes automatically; gate B passes automatically
-- Merge after shipping: on, pending
+- Merge after shipping: on, refused: Pull Request has merge conflicts
 
 ## Stages
 
@@ -21,7 +21,7 @@ Status: done, committed to foreman/5-4-score-generation-abstention-citations-req
 | 6 | Gates | done | 3 of 3 green |
 | 7 | Review | done | [review.md](review.md) · Reviewer: pass |
 | 8 | Human gate B | done | shipped automatically (skip gate B) |
-| 9 | Ship | done | committed to `foreman/5-4-score-generation-abstention-citations-requir` |
+| 9 | Ship | done | PR #12 from `foreman/5-4-score-generation-abstention-citations-requir` |
 
 ## Gate results
 
@@ -37,7 +37,8 @@ Status: done, committed to foreman/5-4-score-generation-abstention-citations-req
 
 ## Ship outcome
 
-Committed to `foreman/5-4-score-generation-abstention-citations-requir`.
+PR #12: https://github.com/Imtiyaazg/eval-harness/pull/12
+Merge after shipping: refused: Pull Request has merge conflicts. The PR is still open: merge it on GitHub.
 
 ## Awaiting the human
 

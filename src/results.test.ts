@@ -1,9 +1,15 @@
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import path, { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { makeRunId, writeResults, writeScores } from './results.js';
+import {
+  makeRunId,
+  parseResults,
+  resolveGoldenPath,
+  writeResults,
+  writeScores,
+} from './results.js';
 
 let dir: string;
 
@@ -79,5 +85,86 @@ describe('writeResults', () => {
     await expect(writeResults(dir, 'run-1', circular)).rejects.toThrow();
     expect(existsSync(join(dir, 'run-1', 'results.json'))).toBe(false);
     expect(existsSync(join(dir, 'run-1', 'results.json.tmp'))).toBe(false);
+  });
+});
+
+const errorOf = (value: unknown): string => {
+  const r = parseResults(typeof value === 'string' ? value : JSON.stringify(value));
+  if (r.ok) throw new Error('expected an error');
+  return r.error;
+};
+
+const golden = { path: 'g.jsonl' };
+const okCase = (extra: object) => ({
+  golden,
+  cases: [{ caseId: 'a', status: 'ok', body: { retrieved: [] }, ...extra }],
+});
+
+describe('parseResults', () => {
+  it('parses a valid results file and ignores extras', () => {
+    const text = JSON.stringify({
+      golden: { path: 'golden/cases.jsonl', sha256: 'x' },
+      extra: 1,
+      cases: [
+        {
+          caseId: 'a',
+          status: 'ok',
+          body: { retrieved: [{ source: 'x.md' }, { source: 'y.md', chunkId: 'y#1' }] },
+        },
+        { caseId: 'b', status: 'timeout', error: 'slow' },
+      ],
+    });
+    expect(parseResults(text)).toEqual({
+      ok: true,
+      value: {
+        goldenPath: 'golden/cases.jsonl',
+        cases: [
+          { id: 'a', status: 'ok', retrieved: [{ source: 'x.md' }, { source: 'y.md' }] },
+          { id: 'b', status: 'error', retrieved: [] },
+        ],
+      },
+    });
+  });
+
+  it('gives a distinct message for each malformed shape', () => {
+    const messages = [
+      errorOf('{not json'),
+      errorOf([]),
+      errorOf({ cases: [] }),
+      errorOf({ golden }),
+      errorOf({ golden, cases: [null] }),
+      errorOf(okCase({ caseId: '' })),
+      errorOf(okCase({ status: 5 })),
+      errorOf(okCase({ body: { retrieved: 'x' } })),
+      errorOf(okCase({ body: { retrieved: [{ source: 1 }] } })),
+      errorOf({
+        golden,
+        cases: [
+          { caseId: 'a', status: 'timeout' },
+          { caseId: 'a', status: 'timeout' },
+        ],
+      }),
+    ];
+    expect(new Set(messages).size).toBe(messages.length);
+    expect(messages[0]).toContain('not valid JSON');
+    expect(messages[2]).toContain('golden.path');
+    expect(messages[3]).toContain('cases');
+    expect(messages[6]).toContain('status');
+    expect(messages[7]).toContain('retrieved');
+    expect(messages[9]).toContain('duplicate');
+  });
+
+  it('never throws on odd content', () => {
+    for (const text of ['', 'null', '42', '"s"', '{"golden":{"path":"g"},"cases":[[]]}']) {
+      expect(parseResults(text).ok).toBe(false);
+    }
+  });
+});
+
+describe('resolveGoldenPath', () => {
+  it('keeps absolute paths and resolves relative ones', () => {
+    const abs = path.resolve('/tmp/g.jsonl');
+    expect(resolveGoldenPath(abs)).toBe(abs);
+    expect(path.isAbsolute(resolveGoldenPath('g.jsonl'))).toBe(true);
   });
 });

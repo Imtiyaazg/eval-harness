@@ -1,8 +1,14 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseCases } from './cases.js';
+import { parseCases, type GoldenCase } from './cases.js';
 import { writeScores } from './results.js';
+import {
+  scoreAll,
+  type Aggregates,
+  type Group as RetrievalGroup,
+  type ScoreInput,
+} from './retrieval-metrics.js';
 import type { CaseEntry } from './runner.js';
 import { scoreRun, type ResultsInput } from './score.js';
 
@@ -43,6 +49,51 @@ function parseArgs(args: string[]): ScoreArgs | undefined {
     }
   }
   return runDir === undefined ? undefined : { runDir, golden };
+}
+
+const num = (v: number | null): string => (v === null ? '-' : v.toFixed(3));
+
+function row(cells: string[]): string {
+  return cells.map((c, i) => (i === 0 ? c.padEnd(16) : c.padStart(9))).join(' ').trimEnd();
+}
+
+export function formatTable(report: Aggregates): string[] {
+  const line = (name: string, g: RetrievalGroup): string =>
+    row([
+      name,
+      String(g.scored),
+      String(g.skipped),
+      String(g.errors),
+      num(g.meanHit1),
+      num(g.meanHit3),
+      num(g.meanHit5),
+      num(g.meanMrr),
+      `${num(g.meanRecall)} (${g.recallCases})`,
+    ]);
+  return [
+    row(['group', 'scored', 'skipped', 'errors', 'hit@1', 'hit@3', 'hit@5', 'MRR', 'recall (n)']),
+    line('overall', report.overall),
+    ...Object.entries(report.byType).map(([type, g]) => line(type, g)),
+  ];
+}
+
+/** Joins run outcomes with golden expectations. A case without a `retrieved` array of `{source}` items has no ranked sources. */
+function retrievalInputs(entries: CaseEntry[], golden: GoldenCase[]): ScoreInput[] {
+  const byId = new Map(golden.map((c) => [c.id, c]));
+  return entries.map((entry) => {
+    const g = byId.get(entry.caseId) as GoldenCase;
+    const list = isRecord(entry.body) ? entry.body.retrieved : undefined;
+    const retrieved = Array.isArray(list)
+      ? list.flatMap((r: unknown) => (isRecord(r) && typeof r.source === 'string' ? [r.source] : []))
+      : [];
+    return {
+      id: entry.caseId,
+      type: g.type,
+      outcome: entry.status === 'ok' ? 'ok' : 'error',
+      expectedSources: g.expectedSources,
+      retrieved,
+    };
+  });
 }
 
 /** Checks the fields of `results.json` that scoring needs. Returns an error text or the input. */
@@ -150,13 +201,16 @@ export async function runScore(args: string[], io: ScoreIo): Promise<number> {
     }
   }
 
-  const scores = scoreRun(results, cases);
+  const generationScores = scoreRun(results, cases);
+  const retrieval = scoreAll(retrievalInputs(results.cases, cases));
+  const scores = { ...generationScores, retrieval };
   try {
     const path = await writeScores(runDir, scores);
     const g = scores.generation;
     io.out(
       `score ${results.runId}: ${g.overall.scored} scored, ${g.unscored.count} unscored\nscores: ${path}`,
     );
+    for (const l of formatTable(retrieval)) io.out(l);
     return 0;
   } catch (e) {
     io.err(`error: cannot write scores: ${reason(e)}`);
