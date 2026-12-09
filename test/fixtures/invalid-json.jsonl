@@ -1,0 +1,4 @@
+{"id":"i-01","type":"single-chunk","question":"First?","expectedSources":["a.md#1"],"referenceAnswer":"A.","mustMention":[],"shouldAbstain":false}
+
+{"id": "i-02", "type": "single-chunk", "question": "Broken line?"
+{"id":"i-03","type":"single-chunk","question":"Third?","expectedSources":["a.md#3"],"referenceAnswer":"C.","mustMention":[],"shouldAbstain":false}

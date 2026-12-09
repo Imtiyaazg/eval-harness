@@ -1,0 +1,4 @@
+{"id":"v-01","type":"single-chunk","question":"What port does the rag-bot listen on?","expectedSources":["ops.md#ports"],"referenceAnswer":"Port 8080.","mustMention":["8080"],"shouldAbstain":false}
+{"id":"v-02","type":"multi-chunk","question":"How are deploys rolled back and who approves them?","expectedSources":["ops.md#rollback","process.md#approvals"],"referenceAnswer":"Redeploy the previous tag; an on-call lead approves.","mustMention":["previous tag","on-call"],"shouldAbstain":false}
+{"id":"v-03","type":"unanswerable","question":"What is the rag-bot's pricing?","expectedSources":[],"referenceAnswer":null,"mustMention":[],"shouldAbstain":true}
+{"id":"v-04","type":"ambiguous","question":"How long does it take to get access?","expectedSources":["access.md#requests"],"referenceAnswer":"Depends on the team's approval queue.","mustMention":[],"shouldAbstain":false}

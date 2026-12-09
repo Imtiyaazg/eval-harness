@@ -1,0 +1,4 @@
+{"id":"r-01","type":"unanswerable","question":"Q?","expectedSources":[],"referenceAnswer":"Made up.","mustMention":[],"shouldAbstain":true}
+{"id":"r-02","type":"single-chunk","question":"Q?","expectedSources":[],"referenceAnswer":"A.","mustMention":[],"shouldAbstain":false}
+{"id":"r-03","type":"ambiguous","question":"Q?","expectedSources":[],"referenceAnswer":null,"mustMention":[],"shouldAbstain":false}
+{"id":"r-04","type":"unanswerable","question":"Q?","expectedSources":[],"referenceAnswer":null,"mustMention":[],"shouldAbstain":true}
