@@ -30,7 +30,7 @@ describe('score fixtures', () => {
 
   test.each([
     ['not-json', /not valid JSON/],
-    ['missing-golden-path', /goldenPath/],
+    ['missing-golden-path', /golden\.path/],
     ['bad-status', /status/],
     ['bad-retrieved', /retrieved/],
     ['duplicate-id', /duplicate/],

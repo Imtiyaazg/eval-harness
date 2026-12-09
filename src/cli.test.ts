@@ -1,107 +1,267 @@
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { USAGE } from './validate-command.js';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { main } from './cli.js';
+import { USAGE as VALIDATE_USAGE } from './validate-command.js';
+import { startStub, type StubHandler, type StubServer } from './test-support/stub-server.js';
+
+const okBody = JSON.stringify({ answer: 'a', citations: [], retrieved: [] });
+
+const respond: StubHandler = (_req, res) => {
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(okBody);
+};
+
+interface Doc {
+  runId: string;
+  targetUrl: string;
+  label: string | null;
+  caseCount: number;
+  golden: { path: string; sha256: string };
+  cases: { caseId: string; status: string; httpStatus: number | null; body?: unknown; latencyMs: number }[];
+}
+
+let dir: string;
+let stub: StubServer | undefined;
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'cli-test-'));
+});
+
+afterEach(async () => {
+  await stub?.close();
+  stub = undefined;
+  await rm(dir, { recursive: true, force: true });
+});
+
+async function golden(n: number): Promise<string> {
+  const path = join(dir, 'cases.jsonl');
+  const lines = Array.from({ length: n }, (_, i) => JSON.stringify({ id: `c${i + 1}`, question: `q${i + 1}` }));
+  await writeFile(path, `${lines.join('\n')}\n`);
+  return path;
+}
+
+async function run(args: string[], timeoutMs?: number) {
+  let out = '';
+  let err = '';
+  const code = await main(args, {
+    stdout: { write: (t) => (out += t) },
+    stderr: { write: (t) => (err += t) },
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+  });
+  return { code, out, err };
+}
+
+async function readDoc(outDir: string): Promise<Doc> {
+  const [id] = await readdir(outDir);
+  return JSON.parse(await readFile(join(outDir, id as string, 'results.json'), 'utf8')) as Doc;
+}
+
+describe('main run', () => {
+  test('S1: records every case with body and latency', async () => {
+    stub = await startStub(respond);
+    const g = await golden(3);
+    const out = join(dir, 'out');
+    const r = await run(['run', '--golden', g, '--target', stub.url, '--out', out, '--label', 'x']);
+    expect(r.code).toBe(0);
+    const doc = await readDoc(out);
+    expect(doc.caseCount).toBe(3);
+    expect(doc.label).toBe('x');
+    expect(doc.targetUrl).toBe(stub.url);
+    expect(doc.golden.path).toBe(g);
+    expect(doc.golden.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(doc.cases.map((c) => c.caseId)).toEqual(['c1', 'c2', 'c3']);
+    for (const c of doc.cases) {
+      expect(c.status).toBe('ok');
+      expect(c.body).toEqual(JSON.parse(okBody));
+      expect(c.latencyMs).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  test('S2: a 500 is recorded and the others complete', async () => {
+    stub = await startStub((req, res, body) => {
+      if (body.includes('q2')) {
+        res.writeHead(500);
+        res.end('boom');
+      } else respond(req, res, body);
+    });
+    const out = join(dir, 'out');
+    const r = await run(['run', '--golden', await golden(3), '--target', stub.url, '--out', out]);
+    expect(r.code).toBe(0);
+    const doc = await readDoc(out);
+    expect(doc.cases.map((c) => c.status)).toEqual(['ok', 'http_error', 'ok']);
+    expect(doc.cases[1]?.httpStatus).toBe(500);
+  });
+
+  test('S3: a hanging case is a timeout and the run completes', async () => {
+    stub = await startStub((req, res, body) => {
+      if (body.includes('q1')) return;
+      respond(req, res, body);
+    });
+    const out = join(dir, 'out');
+    const r = await run(['run', '--golden', await golden(2), '--target', stub.url, '--out', out], 200);
+    expect(r.code).toBe(0);
+    const doc = await readDoc(out);
+    expect(doc.cases.map((c) => c.status)).toEqual(['timeout', 'ok']);
+  });
+
+  test('S4: unreachable target records every case as an error', async () => {
+    const dead = await startStub(respond);
+    const url = dead.url;
+    await dead.close();
+    const out = join(dir, 'out');
+    const r = await run(['run', '--golden', await golden(2), '--target', url, '--out', out]);
+    expect(r.code).toBe(0);
+    const doc = await readDoc(out);
+    expect(doc.cases.map((c) => c.status)).toEqual(['network_error', 'network_error']);
+  });
+
+  test('S5: two runs get separate directories and ids', async () => {
+    stub = await startStub(respond);
+    const g = await golden(1);
+    const out = join(dir, 'out');
+    await run(['run', '--golden', g, '--target', stub.url, '--out', out]);
+    await run(['run', '--golden', g, '--target', stub.url, '--out', out]);
+    const ids = await readdir(out);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  test('S6: a body outside the contract is a contract error', async () => {
+    stub = await startStub((_req, res) => {
+      res.writeHead(200);
+      res.end(JSON.stringify({ answer: 1 }));
+    });
+    const out = join(dir, 'out');
+    const r = await run(['run', '--golden', await golden(1), '--target', stub.url, '--out', out]);
+    expect(r.code).toBe(0);
+    expect((await readDoc(out)).cases[0]?.status).toBe('contract_error');
+  });
+
+  test('S7: invalid JSON and credentials in the target are handled', async () => {
+    stub = await startStub((_req, res) => {
+      res.writeHead(200);
+      res.end('not json');
+    });
+    const out = join(dir, 'out');
+    const target = stub.url.replace('http://', 'http://user:secret@');
+    const r = await run(['run', '--golden', await golden(1), '--target', target, '--out', out]);
+    expect(r.code).toBe(0);
+    const doc = await readDoc(out);
+    expect(doc.cases[0]?.status).toBe('invalid_json');
+    expect(JSON.stringify(doc)).not.toContain('secret');
+  });
+
+  test('S9: concurrency is bounded and output is in golden order', async () => {
+    stub = await startStub((req, res, body) => {
+      setTimeout(() => respond(req, res, body), body.includes('q1') ? 80 : 10);
+    });
+    const out = join(dir, 'out');
+    const r = await run(['run', '--golden', await golden(6), '--target', stub.url, '--out', out]);
+    expect(r.code).toBe(0);
+    expect(stub.peakInFlight()).toBe(2);
+    const doc = await readDoc(out);
+    expect(doc.cases.map((c) => c.caseId)).toEqual(['c1', 'c2', 'c3', 'c4', 'c5', 'c6']);
+  });
+});
+
+describe('main errors (S8)', () => {
+  test.each([
+    ['no subcommand', []],
+    ['unknown subcommand', ['nope']],
+    ['missing golden', ['run', '--target', 'http://127.0.0.1:1']],
+    ['bad target', ['run', '--golden', 'x', '--target', 'ftp://h']],
+    ['bad concurrency', ['run', '--golden', 'x', '--target', 'http://h', '--concurrency', '0']],
+    ['unknown flag', ['run', '--golden', 'x', '--target', 'http://h', '--wat']],
+  ])('usage error: %s', async (_name, args) => {
+    const r = await run(args);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('error:');
+    expect(r.out).toBe('');
+  });
+
+  test('missing golden file writes nothing', async () => {
+    const out = join(dir, 'out');
+    const r = await run(['run', '--golden', join(dir, 'nope.jsonl'), '--target', 'http://127.0.0.1:1', '--out', out]);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('cannot read golden file');
+    await expect(readdir(out)).rejects.toThrow();
+  });
+
+  test('malformed golden file writes no results.json', async () => {
+    const g = join(dir, 'bad.jsonl');
+    await writeFile(g, '{oops\n');
+    const out = join(dir, 'out');
+    const r = await run(['run', '--golden', g, '--target', 'http://127.0.0.1:1', '--out', out]);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('line 1');
+    await expect(readdir(out)).rejects.toThrow();
+  });
+
+  test('unwritable out dir fails with non-zero exit and no HTTP call', async () => {
+    stub = await startStub(respond);
+    const blocker = join(dir, 'file');
+    await writeFile(blocker, 'x');
+    const r = await run(['run', '--golden', await golden(1), '--target', stub.url, '--out', join(blocker, 'sub')]);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('output directory');
+    expect(stub.requests()).toHaveLength(0);
+  });
+});
 
 const fixture = (name: string): string =>
   fileURLToPath(new URL(`../test/fixtures/${name}`, import.meta.url));
 
-const originalArgv = process.argv;
-
-// Drives cli.ts through process.argv with stdio captured. cli.ts runs on import,
-// so the module is re-imported fresh for each invocation.
-async function runCli(...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
-  process.argv = ['node', 'cli.js', ...args];
-  vi.resetModules();
-  process.exitCode = undefined;
-
-  const out: string[] = [];
-  const err: string[] = [];
-  const outSpy = vi
-    .spyOn(process.stdout, 'write')
-    .mockImplementation((chunk: string | Uint8Array): boolean => {
-      out.push(String(chunk));
-      return true;
-    });
-  const errSpy = vi
-    .spyOn(process.stderr, 'write')
-    .mockImplementation((chunk: string | Uint8Array): boolean => {
-      err.push(String(chunk));
-      return true;
-    });
-
-  try {
-    await import('./cli.js');
-    return { code: Number(process.exitCode ?? 0), stdout: out.join(''), stderr: err.join('') };
-  } finally {
-    outSpy.mockRestore();
-    errSpy.mockRestore();
-  }
-}
-
-afterEach(() => {
-  process.argv = originalArgv;
-  process.exitCode = undefined;
-  vi.restoreAllMocks();
-});
-
-describe('cli validate', () => {
-  it('S1: validate on a valid file exits 0 and prints the summary', async () => {
-    const result = await runCli('validate', fixture('valid.jsonl'));
-
-    expect(result.code).toBe(0);
-    expect(result.stdout).toBe(
-      'single-chunk: 1\nmulti-chunk: 1\nunanswerable: 1\nambiguous: 1\ntotal: 4\n',
-    );
-    expect(result.stderr).toBe('');
+describe('main validate', () => {
+  test('S1: validate on a valid file exits 0 and prints the summary', async () => {
+    const r = await run(['validate', fixture('valid.jsonl')]);
+    expect(r.code).toBe(0);
+    expect(r.out).toBe('single-chunk: 1\nmulti-chunk: 1\nunanswerable: 1\nambiguous: 1\ntotal: 4\n');
+    expect(r.err).toBe('');
   });
 
-  it('S2: validate on a duplicate id exits 1 and prints the error to stderr', async () => {
-    const result = await runCli('validate', fixture('duplicate-id.jsonl'));
-
-    expect(result.code).toBe(1);
-    expect(result.stdout).toBe('');
-    expect(result.stderr).toBe(
-      'line 3: duplicate id "d-01" (first seen on line 1)\n1 error(s)\n',
-    );
+  test('S2: validate on a duplicate id exits 1 and prints the error to stderr', async () => {
+    const r = await run(['validate', fixture('duplicate-id.jsonl')]);
+    expect(r.code).toBe(1);
+    expect(r.out).toBe('');
+    expect(r.err).toBe('line 3: duplicate id "d-01" (first seen on line 1)\n1 error(s)\n');
   });
 
-  it('S4: validate on invalid JSON exits 1 and reports the line number', async () => {
-    const result = await runCli('validate', fixture('invalid-json.jsonl'));
-
-    expect(result.code).toBe(1);
-    expect(result.stderr).toMatch(/^line 3: invalid JSON: .*\n1 error\(s\)\n$/);
+  test('S4: validate on invalid JSON exits 1 and reports the line number', async () => {
+    const r = await run(['validate', fixture('invalid-json.jsonl')]);
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^line 3: invalid JSON: .*\n1 error\(s\)\n$/);
   });
 
-  it('S5: validate on a missing file exits 1 and names the path', async () => {
+  test('S5: validate on a missing file exits 1 and names the path', async () => {
     const path = fixture('does-not-exist.jsonl');
-    const result = await runCli('validate', path);
-
-    expect(result.code).toBe(1);
-    expect(result.stdout).toBe('');
-    expect(result.stderr).toContain(`cannot read file "${path}"`);
+    const r = await run(['validate', path]);
+    expect(r.code).toBe(1);
+    expect(r.out).toBe('');
+    expect(r.err).toContain(`cannot read file "${path}"`);
   });
 
-  it('S11: validate with no path exits 2 and prints the usage message', async () => {
-    const result = await runCli('validate');
-
-    expect(result.code).toBe(2);
-    expect(result.stdout).toBe('');
-    expect(result.stderr).toBe(`${USAGE}\n`);
+  test('S11: validate with no path exits 2 and prints the usage message', async () => {
+    const r = await run(['validate']);
+    expect(r.code).toBe(2);
+    expect(r.out).toBe('');
+    expect(r.err).toBe(`${VALIDATE_USAGE}\n`);
   });
 
-  it('an unknown command exits 2 and prints the top-level usage', async () => {
-    const result = await runCli('nope');
-
-    expect(result.code).toBe(2);
-    expect(result.stderr).toContain('usage: eval-harness <command>');
-    expect(result.stderr).toContain('validate <path>');
-    expect(result.stderr).toContain('score <runDir>');
+  test('an unknown command exits 2 and lists all commands', async () => {
+    const r = await run(['nope']);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('usage: eval-harness <command>');
+    expect(r.err).toContain('validate <path>');
+    expect(r.err).toContain('run --golden');
+    expect(r.err).toContain('score <runDir>');
   });
 
-  it('no command exits 2 and prints the top-level usage', async () => {
-    const result = await runCli();
-
-    expect(result.code).toBe(2);
-    expect(result.stderr).toContain('usage: eval-harness <command>');
+  test('no command exits 2 and lists both commands', async () => {
+    const r = await run([]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('usage: eval-harness <command>');
   });
 });

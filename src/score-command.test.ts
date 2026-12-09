@@ -26,12 +26,12 @@ const src = (...s: string[]) => s.map((source) => ({ source }));
 
 const RESULTS = (goldenPath: string, extra: unknown[] = []): string =>
   JSON.stringify({
-    goldenPath,
+    golden: { path: goldenPath },
     cases: [
-      { id: 'g-1', status: 'ok', retrieved: src('x.md', 'y.md', 'a.md') },
-      { id: 'g-2', status: 'ok', retrieved: src('a.md') },
-      { id: 'g-3', status: 'ok', retrieved: src('z.md') },
-      { id: 'g-4', status: 'error' },
+      { caseId: 'g-1', status: 'ok', body: { retrieved: src('x.md', 'y.md', 'a.md') } },
+      { caseId: 'g-2', status: 'ok', body: { retrieved: src('a.md') } },
+      { caseId: 'g-3', status: 'ok', body: { retrieved: src('z.md') } },
+      { caseId: 'g-4', status: 'timeout' },
       ...extra,
     ],
   });
@@ -112,7 +112,7 @@ describe('runScore', () => {
     ['bad golden', { [RES]: RESULTS('golden.jsonl'), [GOLD]: '{bad\n' }, [RUN], /golden/],
     [
       'unknown id',
-      { [RES]: RESULTS('golden.jsonl', [{ id: 'nope', status: 'ok', retrieved: [] }]), [GOLD]: GOLDEN },
+      { [RES]: RESULTS('golden.jsonl', [{ caseId: 'nope', status: 'ok', body: { retrieved: [] } }]), [GOLD]: GOLDEN },
       [RUN],
       /"nope" in results\.json is not in the golden file/,
     ],

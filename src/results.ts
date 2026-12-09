@@ -1,6 +1,42 @@
-import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 
-export type CaseStatus = 'ok' | 'error';
+/** Run id: `YYYYMMDDTHHMMSSZ-<6 hex chars>` (UTC time plus 3 random bytes). */
+export function makeRunId(now: Date = new Date()): string {
+  const stamp = now.toISOString().replace(/\.\d{3}Z$/, 'Z').replace(/[-:]/g, '');
+  return `${stamp}-${randomBytes(3).toString('hex')}`;
+}
+
+/**
+ * Creates `outDir` (recursively), then `<outDir>/<runId>` non-recursively so an
+ * existing run dir fails instead of being overwritten. Writes `results.json`
+ * through a temp file and a rename, so no partial `results.json` is left behind.
+ * Returns the path of `results.json`. Throws on any failure.
+ */
+export async function writeResults(
+  outDir: string,
+  runId: string,
+  doc: unknown,
+): Promise<string> {
+  await mkdir(outDir, { recursive: true });
+  const runDir = join(outDir, runId);
+  await mkdir(runDir);
+
+  const finalPath = join(runDir, 'results.json');
+  const tmpPath = join(runDir, 'results.json.tmp');
+  try {
+    const json = JSON.stringify(doc, null, 2);
+    await writeFile(tmpPath, `${json}\n`, { flag: 'wx' });
+    await rename(tmpPath, finalPath);
+  } catch (err) {
+    await rm(tmpPath, { force: true });
+    throw err;
+  }
+  return finalPath;
+}
+
+export type ScoreStatus = 'ok' | 'error';
 
 export interface RetrievedItem {
   source: string;
@@ -8,7 +44,7 @@ export interface RetrievedItem {
 
 export interface ResultCase {
   id: string;
-  status: CaseStatus;
+  status: ScoreStatus;
   /** Rank order. Always empty for errored cases. */
   retrieved: RetrievedItem[];
 }
@@ -26,8 +62,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const fail = (error: string): ParseResultsOutcome => ({ ok: false, error });
 
 /**
- * Validates the text of a results.json file. Content is treated as data only and
- * checked for shape; this function never throws on malformed input.
+ * Validates the text of a results.json file written by `run`. Content is treated as
+ * data only and checked for shape; this function never throws on malformed input.
+ * Any case status other than `ok` is reported as `error`.
  */
 export function parseResults(text: string): ParseResultsOutcome {
   let parsed: unknown;
@@ -38,8 +75,9 @@ export function parseResults(text: string): ParseResultsOutcome {
   }
   if (!isRecord(parsed)) return fail('results.json must be a JSON object');
 
-  if (typeof parsed.goldenPath !== 'string' || parsed.goldenPath.trim() === '') {
-    return fail('results.json goldenPath must be a non-empty string');
+  const golden = parsed.golden;
+  if (!isRecord(golden) || typeof golden.path !== 'string' || golden.path.trim() === '') {
+    return fail('results.json golden.path must be a non-empty string');
   }
   if (!Array.isArray(parsed.cases)) return fail('results.json cases must be an array');
 
@@ -49,32 +87,33 @@ export function parseResults(text: string): ParseResultsOutcome {
     const item: unknown = parsed.cases[i];
     const where = `results.json cases[${i}]`;
     if (!isRecord(item)) return fail(`${where} must be an object`);
-    if (typeof item.id !== 'string' || item.id.trim() === '') {
-      return fail(`${where} id must be a non-empty string`);
+    if (typeof item.caseId !== 'string' || item.caseId.trim() === '') {
+      return fail(`${where} caseId must be a non-empty string`);
     }
-    if (item.status !== 'ok' && item.status !== 'error') {
-      return fail(`${where} status must be "ok" or "error"`);
+    if (typeof item.status !== 'string' || item.status === '') {
+      return fail(`${where} status must be a non-empty string`);
     }
-    if (seen.has(item.id)) return fail(`results.json has duplicate case id "${item.id}"`);
-    seen.add(item.id);
+    if (seen.has(item.caseId)) return fail(`results.json has duplicate case id "${item.caseId}"`);
+    seen.add(item.caseId);
 
     const retrieved: RetrievedItem[] = [];
     if (item.status === 'ok') {
-      if (!Array.isArray(item.retrieved)) return fail(`${where} retrieved must be an array`);
-      for (let j = 0; j < item.retrieved.length; j += 1) {
-        const r: unknown = item.retrieved[j];
+      const list = isRecord(item.body) ? item.body.retrieved : undefined;
+      if (!Array.isArray(list)) return fail(`${where} body.retrieved must be an array`);
+      for (let j = 0; j < list.length; j += 1) {
+        const r: unknown = list[j];
         if (!isRecord(r) || typeof r.source !== 'string') {
-          return fail(`${where} retrieved[${j}] must be an object with a string source`);
+          return fail(`${where} body.retrieved[${j}] must be an object with a string source`);
         }
         retrieved.push({ source: r.source });
       }
     }
-    cases.push({ id: item.id, status: item.status, retrieved });
+    cases.push({ id: item.caseId, status: item.status === 'ok' ? 'ok' : 'error', retrieved });
   }
-  return { ok: true, value: { goldenPath: parsed.goldenPath, cases } };
+  return { ok: true, value: { goldenPath: golden.path, cases } };
 }
 
 /** A relative golden path resolves against the working directory; an absolute one is used as is. */
 export function resolveGoldenPath(goldenPath: string): string {
-  return path.resolve(goldenPath);
+  return resolve(goldenPath);
 }

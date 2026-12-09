@@ -1,11 +1,87 @@
 {
-  "goldenPath": "test/fixtures/score/golden.jsonl",
+  "golden": {
+    "path": "test/fixtures/score/golden.jsonl"
+  },
   "cases": [
-    { "id": "s-01", "status": "ok", "retrieved": [{ "source": "docs/ports.md" }, { "source": "docs/other.md" }] },
-    { "id": "s-02", "status": "ok", "retrieved": [{ "source": "docs/x.md" }, { "source": "docs/y.md" }, { "source": "docs/deploy.md" }] },
-    { "id": "s-03", "status": "ok", "retrieved": [{ "source": "docs/other.md" }] },
-    { "id": "m-01", "status": "ok", "retrieved": [{ "source": "docs/deploy.md" }, { "source": "docs/x.md" }, { "source": "docs/y.md" }, { "source": "docs/z.md" }, { "source": "docs/w.md" }] },
-    { "id": "u-01", "status": "ok", "retrieved": [{ "source": "docs/ports.md" }] },
-    { "id": "a-01", "status": "error" }
+    {
+      "caseId": "s-01",
+      "status": "ok",
+      "body": {
+        "retrieved": [
+          {
+            "source": "docs/ports.md"
+          },
+          {
+            "source": "docs/other.md"
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "s-02",
+      "status": "ok",
+      "body": {
+        "retrieved": [
+          {
+            "source": "docs/x.md"
+          },
+          {
+            "source": "docs/y.md"
+          },
+          {
+            "source": "docs/deploy.md"
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "s-03",
+      "status": "ok",
+      "body": {
+        "retrieved": [
+          {
+            "source": "docs/other.md"
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "m-01",
+      "status": "ok",
+      "body": {
+        "retrieved": [
+          {
+            "source": "docs/deploy.md"
+          },
+          {
+            "source": "docs/x.md"
+          },
+          {
+            "source": "docs/y.md"
+          },
+          {
+            "source": "docs/z.md"
+          },
+          {
+            "source": "docs/w.md"
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "u-01",
+      "status": "ok",
+      "body": {
+        "retrieved": [
+          {
+            "source": "docs/ports.md"
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "a-01",
+      "status": "timeout"
+    }
   ]
 }

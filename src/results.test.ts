@@ -1,6 +1,68 @@
-import path from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { parseResults, resolveGoldenPath } from './results.js';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path, { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { makeRunId, parseResults, resolveGoldenPath, writeResults } from './results.js';
+
+let dir: string;
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'results-test-'));
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe('makeRunId', () => {
+  it('has the YYYYMMDDTHHMMSSZ-<6 hex> format', () => {
+    expect(makeRunId()).toMatch(/^\d{8}T\d{6}Z-[0-9a-f]{6}$/);
+  });
+
+  it('formats the given time in UTC', () => {
+    const id = makeRunId(new Date('2026-12-09T01:02:03.456Z'));
+    expect(id.startsWith('20261209T010203Z-')).toBe(true);
+  });
+
+  it('produces different ids for the same instant', () => {
+    const now = new Date();
+    const ids = new Set(Array.from({ length: 20 }, () => makeRunId(now)));
+    expect(ids.size).toBeGreaterThan(1);
+  });
+});
+
+describe('writeResults', () => {
+  it('creates the out dir and writes results.json', async () => {
+    const out = join(dir, 'nested', 'runs');
+    const path = await writeResults(out, 'run-1', { a: 1 });
+    expect(path).toBe(join(out, 'run-1', 'results.json'));
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ a: 1 });
+    expect(existsSync(`${path}.tmp`)).toBe(false);
+  });
+
+  it('does not overwrite an existing run dir', async () => {
+    const runDir = join(dir, 'run-1');
+    await mkdir(runDir);
+    await writeFile(join(runDir, 'results.json'), 'original');
+    await expect(writeResults(dir, 'run-1', { a: 1 })).rejects.toThrow();
+    expect(await readFile(join(runDir, 'results.json'), 'utf8')).toBe('original');
+  });
+
+  it('throws when the out dir cannot be created', async () => {
+    const blocker = join(dir, 'file');
+    await writeFile(blocker, 'x');
+    await expect(writeResults(join(blocker, 'runs'), 'run-1', {})).rejects.toThrow();
+  });
+
+  it('leaves no results.json when writing fails', async () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    await expect(writeResults(dir, 'run-1', circular)).rejects.toThrow();
+    expect(existsSync(join(dir, 'run-1', 'results.json'))).toBe(false);
+    expect(existsSync(join(dir, 'run-1', 'results.json.tmp'))).toBe(false);
+  });
+});
 
 const errorOf = (value: unknown): string => {
   const r = parseResults(typeof value === 'string' ? value : JSON.stringify(value));
@@ -8,16 +70,24 @@ const errorOf = (value: unknown): string => {
   return r.error;
 };
 
-const ok = (extra: object) => ({ goldenPath: 'g.jsonl', cases: [{ id: 'a', status: 'ok', retrieved: [], ...extra }] });
+const golden = { path: 'g.jsonl' };
+const okCase = (extra: object) => ({
+  golden,
+  cases: [{ caseId: 'a', status: 'ok', body: { retrieved: [] }, ...extra }],
+});
 
 describe('parseResults', () => {
   it('parses a valid results file and ignores extras', () => {
     const text = JSON.stringify({
-      goldenPath: 'golden/cases.jsonl',
+      golden: { path: 'golden/cases.jsonl', sha256: 'x' },
       extra: 1,
       cases: [
-        { id: 'a', status: 'ok', retrieved: [{ source: 'x.md' }, { source: 'y.md', score: 1 }] },
-        { id: 'b', status: 'error', retrieved: 'ignored' },
+        {
+          caseId: 'a',
+          status: 'ok',
+          body: { retrieved: [{ source: 'x.md' }, { source: 'y.md', chunkId: 'y#1' }] },
+        },
+        { caseId: 'b', status: 'timeout', error: 'slow' },
       ],
     });
     expect(parseResults(text)).toEqual({
@@ -37,23 +107,23 @@ describe('parseResults', () => {
       errorOf('{not json'),
       errorOf([]),
       errorOf({ cases: [] }),
-      errorOf({ goldenPath: 'g' }),
-      errorOf({ goldenPath: 'g', cases: [null] }),
-      errorOf(ok({ id: '' })),
-      errorOf(ok({ status: 'maybe' })),
-      errorOf(ok({ retrieved: 'x' })),
-      errorOf(ok({ retrieved: [{ source: 1 }] })),
+      errorOf({ golden }),
+      errorOf({ golden, cases: [null] }),
+      errorOf(okCase({ caseId: '' })),
+      errorOf(okCase({ status: 5 })),
+      errorOf(okCase({ body: { retrieved: 'x' } })),
+      errorOf(okCase({ body: { retrieved: [{ source: 1 }] } })),
       errorOf({
-        goldenPath: 'g',
+        golden,
         cases: [
-          { id: 'a', status: 'error' },
-          { id: 'a', status: 'error' },
+          { caseId: 'a', status: 'timeout' },
+          { caseId: 'a', status: 'timeout' },
         ],
       }),
     ];
     expect(new Set(messages).size).toBe(messages.length);
     expect(messages[0]).toContain('not valid JSON');
-    expect(messages[2]).toContain('goldenPath');
+    expect(messages[2]).toContain('golden.path');
     expect(messages[3]).toContain('cases');
     expect(messages[6]).toContain('status');
     expect(messages[7]).toContain('retrieved');
@@ -61,7 +131,7 @@ describe('parseResults', () => {
   });
 
   it('never throws on odd content', () => {
-    for (const text of ['', 'null', '42', '"s"', '{"goldenPath":"g","cases":[[]]}']) {
+    for (const text of ['', 'null', '42', '"s"', '{"golden":{"path":"g"},"cases":[[]]}']) {
       expect(parseResults(text).ok).toBe(false);
     }
   });

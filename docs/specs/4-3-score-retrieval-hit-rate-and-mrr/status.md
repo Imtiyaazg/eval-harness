@@ -1,4 +1,4 @@
-Status: done, committed to foreman/4-3-score-retrieval-hit-rate-and-mrr
+Status: done, PR #11 open from foreman/4-3-score-retrieval-hit-rate-and-mrr
 
 # Status: 3 - Score retrieval: hit rate and MRR
 
@@ -21,7 +21,7 @@ Status: done, committed to foreman/4-3-score-retrieval-hit-rate-and-mrr
 | 6 | Gates | done | 3 of 3 green |
 | 7 | Review | done | [review.md](review.md) · Reviewer: pass |
 | 8 | Human gate B | done | shipped automatically (skip gate B) |
-| 9 | Ship | done | committed to `foreman/4-3-score-retrieval-hit-rate-and-mrr` |
+| 9 | Ship | done | PR #11 from `foreman/4-3-score-retrieval-hit-rate-and-mrr` |
 
 ## Gate results
 
@@ -37,7 +37,7 @@ Status: done, committed to foreman/4-3-score-retrieval-hit-rate-and-mrr
 
 ## Ship outcome
 
-Committed to `foreman/4-3-score-retrieval-hit-rate-and-mrr`.
+PR #11: https://github.com/Imtiyaazg/eval-harness/pull/11
 
 ## Awaiting the human
 

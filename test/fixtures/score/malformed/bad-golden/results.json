@@ -1,1 +1,14 @@
-{"goldenPath": "test/fixtures/score/malformed/bad-golden/golden.jsonl", "cases": [{ "id": "b-01", "status": "ok", "retrieved": [] }]}
+{
+  "golden": {
+    "path": "test/fixtures/score/malformed/bad-golden/golden.jsonl"
+  },
+  "cases": [
+    {
+      "caseId": "b-01",
+      "status": "ok",
+      "body": {
+        "retrieved": []
+      }
+    }
+  ]
+}
