@@ -1,0 +1,8 @@
+[1, 2, 3]
+{"id":"f-02","type":"single-chunk","expectedSources":["a.md#1"],"referenceAnswer":"A.","mustMention":[],"shouldAbstain":false}
+{"id":"f-03","type":"single-chunk","question":"Q?","expectedSources":"a.md#1","referenceAnswer":"A.","mustMention":[],"shouldAbstain":false}
+{"id":"f-04","type":"single-chunk","question":"Q?","expectedSources":["a.md#1"],"referenceAnswer":"A.","mustMention":[],"shouldAbstain":"false"}
+{"id":"f-05","type":"bogus","question":"Q?","expectedSources":["a.md#1"],"referenceAnswer":"A.","mustMention":[],"shouldAbstain":false}
+{"id":"f-06","type":"single-chunk","question":"Q?","expectedSources":["a.md#1"],"referenceAnswer":42,"mustMention":[],"shouldAbstain":false}
+{"id":"f-07","type":"single-chunk","question":"Q?","expectedSources":["a.md#1"],"referenceAnswer":"A.","mustMention":[1],"shouldAbstain":false}
+{"id":"f-08","type":"single-chunk","question":"Q?","expectedSources":["a.md#1",7],"referenceAnswer":"A.","mustMention":[],"shouldAbstain":false}

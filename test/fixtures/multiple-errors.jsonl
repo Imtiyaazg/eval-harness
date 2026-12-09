@@ -1,0 +1,5 @@
+{"id":"m-01","type":"single-chunk","question":"First?","expectedSources":["a.md#1"],"referenceAnswer":"A.","mustMention":[],"shouldAbstain":false}
+{"id":"m-02","type":"single-chunk","question":"","expectedSources":["a.md#1"],"referenceAnswer":"A.","mustMention":[],"shouldAbstain":false}
+{"id":"m-01","type":"single-chunk","question":"Duplicate id?","expectedSources":["a.md#1"],"referenceAnswer":"A.","mustMention":[],"shouldAbstain":false}
+{"id":"m-04","type":"bogus","question":"Unknown type?","expectedSources":["a.md#1"],"referenceAnswer":"A.","mustMention":[],"shouldAbstain":false}
+{"id":"m-05","type":"unanswerable","question":"Abstain with source?","expectedSources":["a.md#1"],"referenceAnswer":null,"mustMention":[],"shouldAbstain":true}
