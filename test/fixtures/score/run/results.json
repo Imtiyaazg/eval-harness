@@ -1,0 +1,11 @@
+{
+  "goldenPath": "test/fixtures/score/golden.jsonl",
+  "cases": [
+    { "id": "s-01", "status": "ok", "retrieved": [{ "source": "docs/ports.md" }, { "source": "docs/other.md" }] },
+    { "id": "s-02", "status": "ok", "retrieved": [{ "source": "docs/x.md" }, { "source": "docs/y.md" }, { "source": "docs/deploy.md" }] },
+    { "id": "s-03", "status": "ok", "retrieved": [{ "source": "docs/other.md" }] },
+    { "id": "m-01", "status": "ok", "retrieved": [{ "source": "docs/deploy.md" }, { "source": "docs/x.md" }, { "source": "docs/y.md" }, { "source": "docs/z.md" }, { "source": "docs/w.md" }] },
+    { "id": "u-01", "status": "ok", "retrieved": [{ "source": "docs/ports.md" }] },
+    { "id": "a-01", "status": "error" }
+  ]
+}

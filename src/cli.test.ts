@@ -95,6 +95,7 @@ describe('cli validate', () => {
     expect(result.code).toBe(2);
     expect(result.stderr).toContain('usage: eval-harness <command>');
     expect(result.stderr).toContain('validate <path>');
+    expect(result.stderr).toContain('score <runDir>');
   });
 
   it('no command exits 2 and prints the top-level usage', async () => {
