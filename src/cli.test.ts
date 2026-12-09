@@ -250,12 +250,13 @@ describe('main validate', () => {
     expect(r.err).toBe(`${VALIDATE_USAGE}\n`);
   });
 
-  test('an unknown command exits 2 and lists both commands', async () => {
+  test('an unknown command exits 2 and lists all commands', async () => {
     const r = await run(['nope']);
     expect(r.code).toBe(2);
     expect(r.err).toContain('usage: eval-harness <command>');
     expect(r.err).toContain('validate <path>');
     expect(r.err).toContain('run --golden');
+    expect(r.err).toContain('score <runDir>');
   });
 
   test('no command exits 2 and lists both commands', async () => {

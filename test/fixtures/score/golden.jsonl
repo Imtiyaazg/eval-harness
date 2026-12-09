@@ -1,0 +1,6 @@
+{"id":"s-01","type":"single-chunk","question":"What port does the rag-bot listen on?","expectedSources":["docs/ports.md"],"referenceAnswer":"Port 8080.","mustMention":["8080"],"shouldAbstain":false}
+{"id":"s-02","type":"single-chunk","question":"Where are deploy tags listed?","expectedSources":["docs/deploy.md"],"referenceAnswer":"In the release notes.","mustMention":[],"shouldAbstain":false}
+{"id":"s-03","type":"single-chunk","question":"What is the on-call rota?","expectedSources":["docs/oncall.md"],"referenceAnswer":"It rotates weekly.","mustMention":[],"shouldAbstain":false}
+{"id":"m-01","type":"multi-chunk","question":"How are deploys rolled back and who approves them?","expectedSources":["docs/deploy.md","docs/approvals.md"],"referenceAnswer":"Redeploy the previous tag; an on-call lead approves.","mustMention":["previous tag","on-call"],"shouldAbstain":false}
+{"id":"u-01","type":"unanswerable","question":"What is the rag-bot pricing?","expectedSources":[],"referenceAnswer":null,"mustMention":[],"shouldAbstain":true}
+{"id":"a-01","type":"ambiguous","question":"How long does it take to get access?","expectedSources":["docs/access.md"],"referenceAnswer":"Depends on the approval queue.","mustMention":[],"shouldAbstain":false}

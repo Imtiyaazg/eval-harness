@@ -1,0 +1,11 @@
+{
+  "cases": [
+    {
+      "caseId": "s-01",
+      "status": "ok",
+      "body": {
+        "retrieved": []
+      }
+    }
+  ]
+}
