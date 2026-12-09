@@ -1,0 +1,17 @@
+{
+  "version": "0.1.0",
+  "targets": [
+    "vscode"
+  ],
+  "overlays": [],
+  "files": {
+    ".github/agents/feature-orchestrator.agent.md": "fbba6f9d8ad067ce6836429e8c85f7438da579891ba0a73349e7014ce9521419",
+    ".github/agents/implementation-engineer.agent.md": "4ef60dcc436d2190f92473b881898c2c5504f750953fb4057346d01c3bcf24f3",
+    ".github/agents/qa.agent.md": "e5696498d0c8944cd56b6f035167a14c9bfacb8abbbac29504ecc7763deae017",
+    ".github/agents/reviewer.agent.md": "8b4771586300b9d07dd2e6d0fcfe8093670e682843e0ef2309c355efddf886b0",
+    ".github/agents/senior-business-analyst.agent.md": "e6f545fcbeef2cd70eafb9ef43f81d84b3f29963275d58c3b5c5d955c5a0d8f5",
+    ".github/agents/staff-engineer.agent.md": "d203cd15788fa847bb151375f1af02e65a021955dc7736b258e96305dc970cc0",
+    ".github/factory/blueprint.md": "88752035ed7ac07f661c41b7e831fce36c06d8728adc06352bdd5e1729eaf6dd",
+    ".github/factory/handoffs.md": "d9cbb36ea3b1b9868378276eaf9bd90c95aa61a60c010b0443e275e129ca157d"
+  }
+}
