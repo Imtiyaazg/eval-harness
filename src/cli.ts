@@ -7,6 +7,7 @@ import { parseRunArgs } from './args.js';
 import { loadGolden } from './golden.js';
 import { DEFAULT_TIMEOUT_MS, runCases, sanitizeTargetUrl } from './runner.js';
 import { makeRunId, writeResults } from './results.js';
+import { runScore } from './score-command.js';
 import { runValidate } from './validate-command.js';
 
 export interface CliIo {
@@ -20,13 +21,19 @@ const USAGE =
   'usage: eval-harness run --golden <path> --target <baseUrl> [--out <dir>] [--concurrency <n>] [--label <text>]';
 
 const TOP_USAGE =
-  'usage: eval-harness <command>\n\ncommands:\n  run --golden <path> --target <baseUrl>  call the target and store raw results\n  validate <path>  validate a golden case file';
+  'usage: eval-harness <command>\n\ncommands:\n  run --golden <path> --target <baseUrl>  call the target and store raw results\n  validate <path>  validate a golden case file\n  score <run-dir> [--golden <path>]  score a run against the golden set';
 
 /** Runs the CLI and returns the exit code. Never throws. */
 export async function main(argv: readonly string[], io: CliIo): Promise<number> {
   const [command, ...rest] = argv;
   if (command === 'validate') {
     return runValidate(rest, {
+      out: (s) => io.stdout.write(`${s}\n`),
+      err: (s) => io.stderr.write(`${s}\n`),
+    });
+  }
+  if (command === 'score') {
+    return runScore(rest, {
       out: (s) => io.stdout.write(`${s}\n`),
       err: (s) => io.stderr.write(`${s}\n`),
     });
