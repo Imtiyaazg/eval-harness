@@ -1,0 +1,9 @@
+
+{"id":"b-01","type":"single-chunk","question":"Q one?","expectedSources":["a.md#1"],"referenceAnswer":"A one.","mustMention":[],"shouldAbstain":false}
+
+   
+{"id":"b-02","type":"multi-chunk","question":"Q two?","expectedSources":["a.md#2","b.md#1"],"referenceAnswer":"A two.","mustMention":[],"shouldAbstain":false}
+
+{"id":"b-03","type":"unanswerable","question":"Q three?","expectedSources":[],"referenceAnswer":null,"mustMention":[],"shouldAbstain":true}
+
+

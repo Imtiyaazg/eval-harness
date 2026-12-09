@@ -1,8 +1,10 @@
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { main } from './cli.js';
+import { USAGE as VALIDATE_USAGE } from './validate-command.js';
 import { startStub, type StubHandler, type StubServer } from './test-support/stub-server.js';
 
 const okBody = JSON.stringify({ answer: 'a', citations: [], retrieved: [] });
@@ -206,5 +208,59 @@ describe('main errors (S8)', () => {
     expect(r.code).not.toBe(0);
     expect(r.err).toContain('output directory');
     expect(stub.requests()).toHaveLength(0);
+  });
+});
+
+const fixture = (name: string): string =>
+  fileURLToPath(new URL(`../test/fixtures/${name}`, import.meta.url));
+
+describe('main validate', () => {
+  test('S1: validate on a valid file exits 0 and prints the summary', async () => {
+    const r = await run(['validate', fixture('valid.jsonl')]);
+    expect(r.code).toBe(0);
+    expect(r.out).toBe('single-chunk: 1\nmulti-chunk: 1\nunanswerable: 1\nambiguous: 1\ntotal: 4\n');
+    expect(r.err).toBe('');
+  });
+
+  test('S2: validate on a duplicate id exits 1 and prints the error to stderr', async () => {
+    const r = await run(['validate', fixture('duplicate-id.jsonl')]);
+    expect(r.code).toBe(1);
+    expect(r.out).toBe('');
+    expect(r.err).toBe('line 3: duplicate id "d-01" (first seen on line 1)\n1 error(s)\n');
+  });
+
+  test('S4: validate on invalid JSON exits 1 and reports the line number', async () => {
+    const r = await run(['validate', fixture('invalid-json.jsonl')]);
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^line 3: invalid JSON: .*\n1 error\(s\)\n$/);
+  });
+
+  test('S5: validate on a missing file exits 1 and names the path', async () => {
+    const path = fixture('does-not-exist.jsonl');
+    const r = await run(['validate', path]);
+    expect(r.code).toBe(1);
+    expect(r.out).toBe('');
+    expect(r.err).toContain(`cannot read file "${path}"`);
+  });
+
+  test('S11: validate with no path exits 2 and prints the usage message', async () => {
+    const r = await run(['validate']);
+    expect(r.code).toBe(2);
+    expect(r.out).toBe('');
+    expect(r.err).toBe(`${VALIDATE_USAGE}\n`);
+  });
+
+  test('an unknown command exits 2 and lists both commands', async () => {
+    const r = await run(['nope']);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('usage: eval-harness <command>');
+    expect(r.err).toContain('validate <path>');
+    expect(r.err).toContain('run --golden');
+  });
+
+  test('no command exits 2 and lists both commands', async () => {
+    const r = await run([]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('usage: eval-harness <command>');
   });
 });
