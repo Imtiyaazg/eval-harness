@@ -3,7 +3,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path, { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { makeRunId, parseResults, resolveGoldenPath, writeResults } from './results.js';
+import {
+  makeRunId,
+  parseResults,
+  resolveGoldenPath,
+  writeResults,
+  writeScores,
+} from './results.js';
 
 let dir: string;
 
@@ -53,6 +59,24 @@ describe('writeResults', () => {
     const blocker = join(dir, 'file');
     await writeFile(blocker, 'x');
     await expect(writeResults(join(blocker, 'runs'), 'run-1', {})).rejects.toThrow();
+  });
+
+  it('writeScores writes scores.json and overwrites an existing one', async () => {
+    const path = await writeScores(dir, { a: 1 });
+    expect(path).toBe(join(dir, 'scores.json'));
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ a: 1 });
+    await writeScores(dir, { a: 2 });
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ a: 2 });
+    expect(existsSync(`${path}.tmp`)).toBe(false);
+  });
+
+  it('writeScores keeps the old scores.json and leaves no temp file when writing fails', async () => {
+    await writeScores(dir, { a: 1 });
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    await expect(writeScores(dir, circular)).rejects.toThrow();
+    expect(JSON.parse(await readFile(join(dir, 'scores.json'), 'utf8'))).toEqual({ a: 1 });
+    expect(existsSync(join(dir, 'scores.json.tmp'))).toBe(false);
   });
 
   it('leaves no results.json when writing fails', async () => {

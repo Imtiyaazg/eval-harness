@@ -1,7 +1,7 @@
 # eval-harness
 
 A CLI for evaluating LLM-backed systems against a versioned golden set. The first planned target is the rag-bot HTTP
-service. Only the runner is implemented so far; scoring, judging and diffing are not.
+service. The runner, the golden-set validator and the deterministic generation checks and retrieval metrics (`score`) are implemented. LLM judging, thresholds and diffing are not.
 
 Use Node 24 and pnpm, then run:
 
@@ -76,3 +76,86 @@ Rules that cause errors:
 - An `unanswerable` case must have `shouldAbstain: true`.
 
 The golden set under `golden/` is read-only input for this command and is never modified.
+
+## Score a run
+
+```sh
+eval-harness score <run-dir> [--golden <path>]
+```
+
+Reads `<run-dir>/results.json` and the golden set it was run against, applies three deterministic checks to each
+case, and writes `<run-dir>/scores.json` atomically. A re-score overwrites the file. The command makes no network
+calls and does not change `results.json` or the golden set.
+
+- `--golden`: golden file to score against. Defaults to the path recorded in `results.json`, resolved against the
+  current working directory. Its sha256 must equal the one recorded in `results.json`.
+- Exit codes: `0` on success; `1` when the inputs cannot be scored (missing or invalid `results.json`, unreadable or
+  invalid golden file, sha256 mismatch, a results `caseId` not in the golden set, a duplicate `caseId`, or an
+  unwritable output); `2` for a usage error. Thresholds are not applied, so a low score still exits `0`.
+
+### Checks
+
+A case is **scored** when its entry has `status: "ok"` and `body.abstained` is a boolean. Every other case is
+**unscored** and is left out of every rate.
+
+- **Abstention** (every scored case): correct when `abstained` equals `shouldAbstain`. A false answer is an answer to a
+  `shouldAbstain: true` case; a false abstention is an abstention on a `shouldAbstain: false` case. `accuracy` is over
+  scored cases. `falseAnswers` is over the cases that should abstain, and `falseAbstentions` over the cases that should
+  answer. Each rate is `null` when its denominator is 0.
+- **Citation** (answered cases only): fails if any cited `chunkId` is missing from `retrieved`, or, for a case with
+  `shouldAbstain: false` and a non-empty `expectedSources`, if no citation matches an expected source. Ambiguous
+  answerable cases with no `expectedSources` are checked only for the first rule. An answered case with no citations
+  passes unless an expected source was required.
+- **Required mentions** (answered cases with a non-empty `mustMention`): case-insensitive plain substring match on
+  `answer`. The per-case score is matched strings divided by the total. Empty strings count as matched. Cases with no
+  `mustMention` are excluded from the mean.
+
+Abstained responses skip the citation and mention checks, but still count for abstention.
+
+### `scores.json` shape
+
+```
+{ runId, golden: { path, sha256 },
+  retrieval: { cases, overall, byType },  // hit@1/3/5, MRR and recall per case and group
+  generation: {
+    overall: Group, byType: { <type>: Group },
+    cases: [ { caseId, type, scored, unscoredReason?, abstention?, citation?, mentions? } ],
+    unscored: { count, byType: { <type>: n }, cases: [ { caseId, type, reason } ] } } }
+
+Group = { scored, unscored,
+  abstention: { correct, accuracy, shouldAbstain,
+                falseAnswers: { count, rate, caseIds }, shouldAnswer,
+                falseAbstentions: { count, rate, caseIds } },
+  citation: { checked, passed, rate },
+  mentions: { applicable, mean } }
+```
+
+- `byType` lists every case type, including types with no cases (zero counts and `null` rates).
+- A case's `abstention` is `{ abstained, shouldAbstain, correct, kind }`, where `kind` is `correct`, `falseAnswer`
+  or `falseAbstention`.
+- A case's `citation` is `{ passed, missingChunkIds, noExpectedSource }`.
+- A case's `mentions` is `{ score, matched, total }`.
+- `rate`, `accuracy`, `mean` and `citation.rate` are `null` when the denominator is 0.
+
+### Unscored reasons
+
+| `reason` | Meaning |
+| -------- | ------- |
+| `status_<status>` | The call did not return `ok`, for example `status_timeout` or `status_http_error`. |
+| `body_not_object` | The `ok` entry has no object body. |
+| `abstained_not_boolean` | The body has no boolean `abstained`. |
+| `invalid_chunk_shape` | An answered case has a `citations` or `retrieved` value that is not an array of objects with a string `chunkId`. |
+| `answer_not_string` | An answered case has no string `answer`. |
+
+### Assumptions about the target
+
+The rag-bot response shape is not verified against this repo. These assumptions are isolated in
+`chunkMatchesSource` in `src/score.ts`:
+
+- **Q2, chunk to source mapping.** A cited `chunkId` matches an expected source when it equals the entry exactly, or
+  when the text before its first `#` equals the entry. So `architecture.md` and `architecture.md#3` both match
+  `architecture.md`.
+- **Q3, response shape.** `abstained` is a boolean at the top level of the body. `citations` and `retrieved` are
+  arrays of objects, each with a string `chunkId`. An entry that breaks this makes the case unscored, with a reason.
+
+If a real rag-bot response differs, the likely symptom is false citation failures or many unscored cases.

@@ -214,6 +214,40 @@ describe('main errors (S8)', () => {
 const fixture = (name: string): string =>
   fileURLToPath(new URL(`../test/fixtures/${name}`, import.meta.url));
 
+describe('main score (W3)', () => {
+  test('score writes scores.json end to end from a stub run', async () => {
+    stub = await startStub((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ answer: 'a', abstained: false, citations: [], retrieved: [] }));
+    });
+    const out = join(dir, 'out');
+    const r = await run(['run', '--golden', fixture('valid.jsonl'), '--target', stub.url, '--out', out]);
+    expect(r.code).toBe(0);
+    const [runId] = await readdir(out);
+    const runDir = join(out, runId as string);
+    const s = await run(['score', runDir]);
+    expect(s.code).toBe(0);
+    expect(s.err).toBe('');
+    expect(s.out).toContain(join(runDir, 'scores.json'));
+    const scores = JSON.parse(await readFile(join(runDir, 'scores.json'), 'utf8')) as {
+      generation: { overall: { scored: number } };
+    };
+    expect(scores.generation.overall.scored).toBe(4);
+  });
+
+  test('score with no run dir exits 2 and prints the score usage', async () => {
+    const r = await run(['score']);
+    expect(r.code).toBe(2);
+    expect(r.out).toBe('');
+    expect(r.err).toContain('usage: eval-harness score <run-dir>');
+  });
+
+  test('the top-level usage lists score', async () => {
+    const r = await run(['nope']);
+    expect(r.err).toContain('score <run-dir>');
+  });
+});
+
 describe('main validate', () => {
   test('S1: validate on a valid file exits 0 and prints the summary', async () => {
     const r = await run(['validate', fixture('valid.jsonl')]);
@@ -256,7 +290,7 @@ describe('main validate', () => {
     expect(r.err).toContain('usage: eval-harness <command>');
     expect(r.err).toContain('validate <path>');
     expect(r.err).toContain('run --golden');
-    expect(r.err).toContain('score <runDir>');
+    expect(r.err).toContain('score <run-dir>');
   });
 
   test('no command exits 2 and lists both commands', async () => {

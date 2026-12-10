@@ -21,7 +21,7 @@ const USAGE =
   'usage: eval-harness run --golden <path> --target <baseUrl> [--out <dir>] [--concurrency <n>] [--label <text>]';
 
 const TOP_USAGE =
-  'usage: eval-harness <command>\n\ncommands:\n  run --golden <path> --target <baseUrl>  call the target and store raw results\n  validate <path>  validate a golden case file\n  score <runDir>   score retrieval (hit rate, MRR) for a saved run';
+  'usage: eval-harness <command>\n\ncommands:\n  run --golden <path> --target <baseUrl>  call the target and store raw results\n  validate <path>  validate a golden case file\n  score <run-dir> [--golden <path>]  score a run (retrieval and generation) against the golden set';
 
 /** Runs the CLI and returns the exit code. Never throws. */
 export async function main(argv: readonly string[], io: CliIo): Promise<number> {

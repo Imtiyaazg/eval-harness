@@ -1,147 +1,197 @@
-import * as fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { runScore, SCORE_USAGE, type ScoreDeps } from './score-command.js';
-import type { Io } from './validate-command.js';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { runScore } from './score-command.js';
 
-const golden = (o: Record<string, unknown>): string =>
-  JSON.stringify({
-    question: 'q',
-    referenceAnswer: null,
-    mustMention: [],
+let dir: string;
+let goldenPath: string;
+let out: string[];
+let err: string[];
+const io = {
+  out: (s: string) => void out.push(s),
+  err: (s: string) => void err.push(s),
+};
+
+const goldenLines = [
+  {
+    id: 'a',
+    type: 'single-chunk',
+    question: 'q?',
+    expectedSources: ['x.md'],
+    referenceAnswer: 'ref',
+    mustMention: ['Foo'],
     shouldAbstain: false,
-    ...o,
-  });
+  },
+  {
+    id: 'b',
+    type: 'unanswerable',
+    question: 'q2?',
+    expectedSources: [],
+    referenceAnswer: null,
+    shouldAbstain: true,
+  },
+];
+const goldenText = `${goldenLines.map((l) => JSON.stringify(l)).join('\n')}\n`;
+const sha = (t: string) => createHash('sha256').update(t).digest('hex');
 
-const GOLDEN =
-  [
-    golden({ id: 'g-1', type: 'single-chunk', expectedSources: ['a.md'] }),
-    golden({ id: 'g-2', type: 'multi-chunk', expectedSources: ['a.md', 'b.md'] }),
-    golden({ id: 'g-3', type: 'unanswerable', expectedSources: [], shouldAbstain: true }),
-    golden({ id: 'g-4', type: 'single-chunk', expectedSources: ['c.md'] }),
-  ].join('\n') + '\n';
-
-const src = (...s: string[]) => s.map((source) => ({ source }));
-
-const RESULTS = (goldenPath: string, extra: unknown[] = []): string =>
-  JSON.stringify({
-    golden: { path: goldenPath },
-    cases: [
-      { caseId: 'g-1', status: 'ok', body: { retrieved: src('x.md', 'y.md', 'a.md') } },
-      { caseId: 'g-2', status: 'ok', body: { retrieved: src('a.md') } },
-      { caseId: 'g-3', status: 'ok', body: { retrieved: src('z.md') } },
-      { caseId: 'g-4', status: 'timeout' },
-      ...extra,
-    ],
-  });
-
-function capture(): Io & { stdout: string[]; stderr: string[] } {
-  const stdout: string[] = [];
-  const stderr: string[] = [];
-  return { stdout, stderr, out: (s) => stdout.push(s), err: (s) => stderr.push(s) };
-}
-
-/** In-memory fake file system. */
-function memFs(files: Record<string, string>, dirs: string[]): ScoreDeps & { written: Map<string, string> } {
-  const written = new Map<string, string>();
-  return {
-    written,
-    readFile: (p) => {
-      const v = files[p];
-      if (v === undefined) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
-      return v;
+const okEntries = [
+  {
+    caseId: 'a',
+    status: 'ok',
+    httpStatus: 200,
+    latencyMs: 1,
+    body: {
+      answer: 'foo bar',
+      abstained: false,
+      citations: [{ chunkId: 'x.md#1' }],
+      retrieved: [{ chunkId: 'x.md#1' }],
     },
-    writeFile: (p, d) => void written.set(p, d),
-    isDirectory: (p) => dirs.includes(p),
+  },
+  {
+    caseId: 'b',
+    status: 'ok',
+    httpStatus: 200,
+    latencyMs: 1,
+    body: { answer: '', abstained: true, citations: [], retrieved: [] },
+  },
+];
+
+async function writeResultsFile(over: Record<string, unknown> = {}): Promise<void> {
+  const doc = {
+    runId: 'r1',
+    golden: { path: goldenPath, sha256: sha(goldenText) },
+    cases: okEntries,
+    ...over,
   };
+  await writeFile(join(dir, 'results.json'), JSON.stringify(doc));
 }
 
-const RUN = 'run1';
-const RES = path.join(RUN, 'results.json');
-const GOLD = path.resolve('golden.jsonl');
+const noOutputs = () => {
+  expect(existsSync(join(dir, 'scores.json'))).toBe(false);
+  expect(existsSync(join(dir, 'scores.json.tmp'))).toBe(false);
+};
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'score-cmd-'));
+  goldenPath = join(dir, 'golden.jsonl');
+  await writeFile(goldenPath, goldenText);
+  out = [];
+  err = [];
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
 
 describe('runScore', () => {
-  it('S8: writes scores.json, prints a table and leaves inputs unchanged', () => {
-    const files = { [RES]: RESULTS('golden.jsonl'), [GOLD]: GOLDEN };
-    const before = { ...files };
-    const deps = memFs(files, [RUN]);
-    const io = capture();
-
-    expect(runScore([RUN], io, deps)).toBe(0);
-
-    const out = deps.written.get(path.join(RUN, 'scores.json'));
-    expect(out).toBeDefined();
-    const report = JSON.parse(out as string);
-    expect(report.overall).toMatchObject({ scored: 2, skipped: 1, errors: 1 });
-    expect(report.cases).toHaveLength(4);
-    expect(report.byType['single-chunk']).toMatchObject({ scored: 1, errors: 1 });
-    expect(io.stdout[0]).toContain('hit@1');
-    expect(io.stdout.join('\n')).toContain('overall');
-    expect(io.stderr).toEqual([]);
-    expect(files).toEqual(before);
-    expect(deps.written.size).toBe(1);
+  it('writes scores.json and exits 0 for valid input (S9)', async () => {
+    await writeResultsFile();
+    expect(await runScore([dir], io)).toBe(0);
+    const scores = JSON.parse(await readFile(join(dir, 'scores.json'), 'utf8'));
+    expect(scores.runId).toBe('r1');
+    expect(scores.generation.overall.scored).toBe(2);
+    expect(scores.generation.overall.abstention.accuracy).toBe(1);
+    expect(scores.generation.byType['single-chunk'].citation.rate).toBe(1);
+    expect(scores.generation.cases).toHaveLength(2);
+    expect(out.join('\n')).toContain('scores.json');
+    expect(existsSync(join(dir, 'scores.json.tmp'))).toBe(false);
   });
 
-  it('S8: real files are byte-identical after a run', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'score-'));
-    try {
-      const goldenFile = path.join(dir, 'golden.jsonl');
-      const runDir = path.join(dir, 'run');
-      fs.mkdirSync(runDir);
-      fs.writeFileSync(goldenFile, GOLDEN);
-      fs.writeFileSync(path.join(runDir, 'results.json'), RESULTS(goldenFile));
-      const g0 = fs.readFileSync(goldenFile);
-      const r0 = fs.readFileSync(path.join(runDir, 'results.json'));
-
-      expect(runScore([runDir], capture())).toBe(0);
-
-      expect(fs.readFileSync(goldenFile).equals(g0)).toBe(true);
-      expect(fs.readFileSync(path.join(runDir, 'results.json')).equals(r0)).toBe(true);
-      expect(fs.existsSync(path.join(runDir, 'scores.json'))).toBe(true);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+  it('adds retrieval scores beside the generation scores and prints a table', async () => {
+    const withSource = okEntries.map((e) =>
+      e.caseId === 'a'
+        ? { ...e, body: { ...e.body, retrieved: [{ chunkId: 'x.md#1', source: 'x.md' }] } }
+        : e,
+    );
+    await writeResultsFile({ cases: withSource });
+    expect(await runScore([dir], io)).toBe(0);
+    const scores = JSON.parse(await readFile(join(dir, 'scores.json'), 'utf8'));
+    expect(scores.retrieval.cases).toHaveLength(2);
+    expect(scores.retrieval.byType['single-chunk']).toMatchObject({ scored: 1, meanHit1: 1 });
+    expect(out.join('\n')).toContain('hit@1');
   });
 
-  const bad: [string, Record<string, string>, string[], RegExp][] = [
-    ['missing runDir', {}, [], /run directory/],
-    ['missing results.json', { [GOLD]: GOLDEN }, [RUN], /cannot read file .*results\.json/],
-    ['malformed results.json', { [RES]: '{nope', [GOLD]: GOLDEN }, [RUN], /not valid JSON/],
-    ['missing golden file', { [RES]: RESULTS('golden.jsonl') }, [RUN], /cannot read golden file/],
-    ['bad golden', { [RES]: RESULTS('golden.jsonl'), [GOLD]: '{bad\n' }, [RUN], /golden/],
-    [
-      'unknown id',
-      { [RES]: RESULTS('golden.jsonl', [{ caseId: 'nope', status: 'ok', body: { retrieved: [] } }]), [GOLD]: GOLDEN },
-      [RUN],
-      /"nope" in results\.json is not in the golden file/,
-    ],
-  ];
-  it.each(bad)('S9: %s exits 1 with a message and writes no scores.json', (_n, files, dirs, msg) => {
-    const deps = memFs(files, dirs);
-    const io = capture();
-
-    expect(runScore([RUN], io, deps)).toBe(1);
-    expect(io.stderr.join('\n')).toMatch(msg);
-    expect(io.stdout).toEqual([]);
-    expect(deps.written.size).toBe(0);
+  it('uses --golden over the recorded path', async () => {
+    const other = join(dir, 'other.jsonl');
+    await writeFile(other, goldenText);
+    await writeResultsFile({ golden: { path: join(dir, 'missing.jsonl'), sha256: sha(goldenText) } });
+    expect(await runScore([dir, '--golden', other], io)).toBe(0);
   });
 
-  it('a write failure exits 1', () => {
-    const deps = memFs({ [RES]: RESULTS('golden.jsonl'), [GOLD]: GOLDEN }, [RUN]);
-    deps.writeFile = () => {
-      throw Object.assign(new Error('x'), { code: 'EACCES' });
-    };
-    const io = capture();
-    expect(runScore([RUN], io, deps)).toBe(1);
-    expect(io.stderr[0]).toContain('EACCES');
+  it('overwrites an existing scores.json on re-score', async () => {
+    await writeResultsFile();
+    await writeFile(join(dir, 'scores.json'), 'stale');
+    expect(await runScore([dir], io)).toBe(0);
+    expect(JSON.parse(await readFile(join(dir, 'scores.json'), 'utf8')).runId).toBe('r1');
   });
 
-  it('usage errors exit 2', () => {
-    for (const args of [[], [''], ['a', 'b']]) {
-      const io = capture();
-      expect(runScore(args, io, memFs({}, []))).toBe(2);
-      expect(io.stderr).toEqual([SCORE_USAGE]);
-    }
+  it.each([[[]], [['a', 'b']], [['--golden']], [['a', '--bogus']], [['a', '--golden', 'g', '--golden', 'h']]])(
+    'exits 2 with usage for bad args %j',
+    async (args) => {
+      expect(await runScore(args, io)).toBe(2);
+      expect(err.join('\n')).toContain('usage:');
+    },
+  );
+
+  describe('S10 failures exit 1 and write nothing', () => {
+    it('missing results.json', async () => {
+      expect(await runScore([dir], io)).toBe(1);
+      expect(err.join('\n')).toContain('cannot read results file');
+      noOutputs();
+    });
+
+    it('invalid JSON in results.json', async () => {
+      await writeFile(join(dir, 'results.json'), '{nope');
+      expect(await runScore([dir], io)).toBe(1);
+      expect(err.join('\n')).toContain('not valid JSON');
+      noOutputs();
+    });
+
+    it('wrong results shape', async () => {
+      await writeFile(join(dir, 'results.json'), JSON.stringify({ golden: { sha256: 'x' } }));
+      expect(await runScore([dir], io)).toBe(1);
+      expect(err.join('\n')).toContain("'cases'");
+      noOutputs();
+    });
+
+    it('unreadable golden file', async () => {
+      await writeResultsFile({ golden: { path: join(dir, 'gone.jsonl'), sha256: sha(goldenText) } });
+      expect(await runScore([dir], io)).toBe(1);
+      expect(err.join('\n')).toContain('cannot read golden file');
+      noOutputs();
+    });
+
+    it('invalid golden file', async () => {
+      const bad = 'not json\n';
+      await writeFile(goldenPath, bad);
+      await writeResultsFile({ golden: { path: goldenPath, sha256: sha(bad) } });
+      expect(await runScore([dir], io)).toBe(1);
+      expect(err.join('\n')).toContain('golden file');
+      noOutputs();
+    });
+
+    it('golden sha256 mismatch', async () => {
+      await writeResultsFile({ golden: { path: goldenPath, sha256: 'deadbeef' } });
+      expect(await runScore([dir], io)).toBe(1);
+      expect(err.join('\n')).toContain('sha256');
+      noOutputs();
+    });
+
+    it('case id not in the golden set', async () => {
+      await writeResultsFile({ cases: [...okEntries, { ...okEntries[0], caseId: 'zzz' }] });
+      expect(await runScore([dir], io)).toBe(1);
+      expect(err.join('\n')).toContain("'zzz'");
+      noOutputs();
+    });
+
+    it('duplicate case id', async () => {
+      await writeResultsFile({ cases: [...okEntries, okEntries[0]] });
+      expect(await runScore([dir], io)).toBe(1);
+      expect(err.join('\n')).toContain('duplicate');
+      noOutputs();
+    });
   });
 });
