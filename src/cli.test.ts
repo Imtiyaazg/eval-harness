@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { main } from './cli.js';
+import { FakeJudgeProvider } from './judge.js';
 import { USAGE as VALIDATE_USAGE } from './validate-command.js';
 import { startStub, type StubHandler, type StubServer } from './test-support/stub-server.js';
 
@@ -240,6 +241,48 @@ describe('main score (W3)', () => {
     expect(r.code).toBe(2);
     expect(r.out).toBe('');
     expect(r.err).toContain('usage: eval-harness score <run-dir>');
+  });
+
+  test('score --judge with missing config exits 2 naming the variable and makes no HTTP call', async () => {
+    stub = await startStub(respond);
+    let out = '';
+    let err = '';
+    const code = await main(['score', dir, '--judge'], {
+      stdout: { write: (t) => (out += t) },
+      stderr: { write: (t) => (err += t) },
+      env: { OPENROUTER_API_KEY: 'sk-cli-secret' },
+    });
+    expect(code).toBe(2);
+    expect(out).toBe('');
+    expect(err).toContain('JUDGE_MODEL');
+    expect(err).not.toContain('sk-cli-secret');
+    expect(stub.requests()).toHaveLength(0);
+  });
+
+  test('score --judge passes env and provider factory through main', async () => {
+    stub = await startStub((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ answer: 'a', abstained: false, citations: [], retrieved: [] }));
+    });
+    const out = join(dir, 'out');
+    await run(['run', '--golden', fixture('valid.jsonl'), '--target', stub.url, '--out', out]);
+    const [runId] = await readdir(out);
+    const runDir = join(out, runId as string);
+    const verdict = JSON.stringify({ faithful: true, matchesReference: true, reason: 'ok' });
+    const fake = new FakeJudgeProvider(Array.from({ length: 10 }, () => verdict));
+    let stdout = '';
+    const code = await main(['score', runDir, '--judge'], {
+      stdout: { write: (t) => (stdout += t) },
+      stderr: { write: () => undefined },
+      env: { JUDGE_MODEL: 'other/model', OPENROUTER_API_KEY: 'sk-cli-secret' },
+      createJudgeProvider: () => fake,
+    });
+    expect(code).toBe(0);
+    expect(stdout).toContain('judge other/model');
+    const scores = JSON.parse(await readFile(join(runDir, 'scores.json'), 'utf8')) as {
+      judge: { model: string };
+    };
+    expect(scores.judge.model).toBe('other/model');
   });
 
   test('the top-level usage lists score', async () => {

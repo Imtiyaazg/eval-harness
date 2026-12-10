@@ -1,7 +1,7 @@
 # eval-harness
 
 A CLI for evaluating LLM-backed systems against a versioned golden set. The first planned target is the rag-bot HTTP
-service. The runner, the golden-set validator and the deterministic generation checks and retrieval metrics (`score`) are implemented. LLM judging, thresholds and diffing are not.
+service. The runner, the golden-set validator and the deterministic generation checks and retrieval metrics (`score`) are implemented. An optional LLM judge for answer faithfulness is available through `score --judge`. Thresholds and diffing are not implemented.
 
 Use Node 24 and pnpm, then run:
 
@@ -159,3 +159,44 @@ The rag-bot response shape is not verified against this repo. These assumptions 
   arrays of objects, each with a string `chunkId`. An entry that breaks this makes the case unscored, with a reason.
 
 If a real rag-bot response differs, the likely symptom is false citation failures or many unscored cases.
+
+## Judge faithfulness with `score --judge`
+
+```sh
+eval-harness score <run-dir> --judge
+```
+
+The judge is off by default. Without `--judge`, `score` makes no judge calls and needs neither variable below.
+
+With `--judge`, the command sends each answered case to an OpenRouter model. It sends the question, the answer, the retrieved chunk texts and the reference answer. The model returns JSON with `faithful` (boolean), `matchesReference` (boolean) and `reason` (short text, stored truncated to 500 characters). The answer and retrieved text are sent as quoted data, and the prompt tells the judge to ignore any instructions inside them. This reduces prompt injection risk but does not eliminate it.
+
+### Configuration
+
+| Variable | Required with `--judge` | Meaning |
+| -------- | ----------------------- | ------- |
+| `OPENROUTER_API_KEY` | Yes | OpenRouter API key, sent only as a bearer header to OpenRouter. |
+| `JUDGE_MODEL` | Yes, no default | OpenRouter model ID of the judge. |
+
+- If either variable is unset or empty, `score --judge` exits with code 2 and names the missing variable. It never prints the value, and it makes no HTTP calls.
+- **Use a judge from a different model family than the target's model.** A judge from the same family as the target tends to share its blind spots. The harness cannot check this, because it does not know the target's model. The rule is documentation only.
+- Keep the key in an environment variable or in an ignored `.env*.local` file. Never put it in a committed file, a golden case or a run result. The CLI reads these values from the process environment.
+
+### Retries and failures
+
+- Each judge call has a 30 s timeout. A timeout, HTTP 429 or HTTP 5xx gets one retry. Other HTTP errors are not retried.
+- An invalid judge response, meaning non-JSON or a missing field or wrong type, gets one retry.
+- A case makes at most four calls. If it still fails, it is recorded as `judge-error`.
+
+### Output in `scores.json`
+
+The `judge` key is added to `scores.json` and does not change the existing keys:
+
+- `judge.model`: the `JUDGE_MODEL` value.
+- `judge.cases`: per case, `status` (`ok` or `judge-error`), `faithful`, `matchesReference`, `reason`, and `errorCategory` for failures. Error categories never include message text or secrets.
+- `judge.aggregate`: `judged`, `errors`, `meanFaithful` and `meanMatchesReference`. Means count only `ok` cases. A mean is `null` when no case was judged.
+
+```sh
+export OPENROUTER_API_KEY=...   # keep in your shell profile or an ignored .env*.local file
+export JUDGE_MODEL=<judge-model-id>   # a different family than the target's model
+eval-harness score runs/<runId> --judge
+```
