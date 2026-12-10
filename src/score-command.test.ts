@@ -4,7 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { runScore } from './score-command.js';
+import { FakeJudgeProvider, type FakeJudgeResponse } from './judge.js';
+import { runScore, type ScoreDeps } from './score-command.js';
 
 let dir: string;
 let goldenPath: string;
@@ -84,6 +85,93 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
+});
+
+const KEY = 'sk-test-secret-key-123';
+const goodVerdict = JSON.stringify({ faithful: true, matchesReference: false, reason: 'ok' });
+
+function judgeDeps(script: FakeJudgeResponse[], env?: Record<string, string>) {
+  const fake = new FakeJudgeProvider(script);
+  let built = 0;
+  const deps: ScoreDeps = {
+    env: env ?? { JUDGE_MODEL: 'other/model', OPENROUTER_API_KEY: KEY },
+    createJudgeProvider: () => {
+      built++;
+      return fake;
+    },
+  };
+  return { fake, deps, built: () => built };
+}
+
+describe('runScore --judge', () => {
+  it('writes the judge section and prints a one-line summary (S5)', async () => {
+    await writeResultsFile();
+    const { fake, deps } = judgeDeps([goodVerdict]);
+    expect(await runScore([dir, '--judge'], io, deps)).toBe(0);
+    const scores = JSON.parse(await readFile(join(dir, 'scores.json'), 'utf8'));
+    expect(scores.judge.model).toBe('other/model');
+    expect(scores.judge.cases).toEqual([
+      { caseId: 'a', status: 'ok', faithful: true, matchesReference: false, reason: 'ok' },
+    ]);
+    expect(scores.judge.aggregate).toMatchObject({ judged: 1, errors: 0, meanFaithful: 1 });
+    expect(scores.generation.overall.scored).toBe(2);
+    expect(fake.prompts).toHaveLength(1);
+    expect(out.filter((l) => l.includes('judge other/model'))).toHaveLength(1);
+  });
+
+  it.each([
+    [{ OPENROUTER_API_KEY: KEY }, 'JUDGE_MODEL'],
+    [{ JUDGE_MODEL: 'other/model' }, 'OPENROUTER_API_KEY'],
+    [{ JUDGE_MODEL: 'other/model', OPENROUTER_API_KEY: '  ' }, 'OPENROUTER_API_KEY'],
+  ])('exits 2 naming the missing variable, before any file read or provider (S6) %j', async (env, name) => {
+    // No results.json exists: exit 2 (not 1) proves config is checked before any file read.
+    const { fake, deps, built } = judgeDeps([goodVerdict], env);
+    expect(await runScore([dir, '--judge'], io, deps)).toBe(2);
+    expect(err.join(' ')).toContain(name);
+    expect(err.join(' ')).not.toContain(KEY);
+    expect(built()).toBe(0);
+    expect(fake.prompts).toHaveLength(0);
+    noOutputs();
+  });
+
+  it('without --judge makes no judge calls, needs no env and writes no judge key (S7)', async () => {
+    await writeResultsFile();
+    const { fake, deps, built } = judgeDeps([goodVerdict], {});
+    expect(await runScore([dir], io, deps)).toBe(0);
+    expect(built()).toBe(0);
+    expect(fake.prompts).toHaveLength(0);
+    const text = await readFile(join(dir, 'scores.json'), 'utf8');
+    expect(JSON.parse(text)).not.toHaveProperty('judge');
+    expect(out.join(' ')).not.toContain('judge');
+  });
+
+  it('never lets the key reach output, errors or scores.json (S6)', async () => {
+    await writeResultsFile();
+    const { deps } = judgeDeps([new Error(`boom ${KEY}`), new Error(`boom ${KEY}`)]);
+    expect(await runScore([dir, '--judge'], io, deps)).toBe(0);
+    const scores = JSON.parse(await readFile(join(dir, 'scores.json'), 'utf8'));
+    expect(scores.judge.cases[0]).toMatchObject({ status: 'judge-error' });
+    const everything = [...out, ...err, JSON.stringify(scores)].join(' ');
+    expect(everything).not.toContain(KEY);
+  });
+
+  it('redacts the key from a provider construction failure', async () => {
+    await writeResultsFile();
+    const deps: ScoreDeps = {
+      env: { JUDGE_MODEL: 'm', OPENROUTER_API_KEY: KEY },
+      createJudgeProvider: () => {
+        throw new Error(`bad ${KEY}`);
+      },
+    };
+    expect(await runScore([dir, '--judge'], io, deps)).toBe(1);
+    expect(err.join(' ')).not.toContain(KEY);
+    noOutputs();
+  });
+
+  it('rejects a repeated --judge flag with usage', async () => {
+    expect(await runScore([dir, '--judge', '--judge'], io)).toBe(2);
+    expect(err.join(' ')).toContain('[--judge]');
+  });
 });
 
 describe('runScore', () => {

@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseCases, type GoldenCase } from './cases.js';
+import type { JudgeProvider } from './judge.js';
+import { JudgeConfigError, loadJudgeConfig, redact, type JudgeConfig } from './judge-config.js';
+import { judgeRun, type JudgeDoc } from './judge-score.js';
+import { OpenRouterJudgeProvider } from './openrouter-judge.js';
 import { writeScores } from './results.js';
 import {
   scoreAll,
@@ -17,7 +21,18 @@ export interface ScoreIo {
   err(s: string): void;
 }
 
-export const SCORE_USAGE = 'usage: eval-harness score <run-dir> [--golden <path>]';
+export const SCORE_USAGE = 'usage: eval-harness score <run-dir> [--golden <path>] [--judge]';
+
+/** Injectable dependencies; the defaults use no environment and the real OpenRouter provider. */
+export interface ScoreDeps {
+  /** Environment read only when `--judge` is given. */
+  env?: Record<string, string | undefined>;
+  /** Builds the judge provider from validated config. Tests inject a fake. */
+  createJudgeProvider?: (config: JudgeConfig) => JudgeProvider;
+}
+
+const defaultJudgeProvider = (config: JudgeConfig): JudgeProvider =>
+  new OpenRouterJudgeProvider({ apiKey: config.apiKey, model: config.model });
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -30,14 +45,19 @@ const reason = (e: unknown): string => {
 interface ScoreArgs {
   runDir: string;
   golden?: string;
+  judge: boolean;
 }
 
 function parseArgs(args: string[]): ScoreArgs | undefined {
   let runDir: string | undefined;
   let golden: string | undefined;
+  let judge = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string;
-    if (a === '--golden') {
+    if (a === '--judge') {
+      if (judge) return undefined;
+      judge = true;
+    } else if (a === '--golden') {
       const v = args[i + 1];
       if (v === undefined || v === '' || golden !== undefined) return undefined;
       golden = v;
@@ -48,7 +68,7 @@ function parseArgs(args: string[]): ScoreArgs | undefined {
       runDir = a;
     }
   }
-  return runDir === undefined ? undefined : { runDir, golden };
+  return runDir === undefined ? undefined : { runDir, golden, judge };
 }
 
 const num = (v: number | null): string => (v === null ? '-' : v.toFixed(3));
@@ -123,11 +143,25 @@ function shapeCheck(doc: unknown): ResultsInput | string {
  * Scores one run. Returns 0 on success, 1 when the inputs cannot be scored,
  * 2 for a usage error. Writes `scores.json` only on success. Never throws.
  */
-export async function runScore(args: string[], io: ScoreIo): Promise<number> {
+export async function runScore(
+  args: string[],
+  io: ScoreIo,
+  deps: ScoreDeps = {},
+): Promise<number> {
   const parsed = parseArgs(args);
   if (!parsed) {
     io.err(SCORE_USAGE);
     return 2;
+  }
+  // Check judge config before any file read or HTTP call. Messages name the variable only.
+  let judgeConfig: JudgeConfig | undefined;
+  if (parsed.judge) {
+    try {
+      judgeConfig = loadJudgeConfig(deps.env ?? {});
+    } catch (e) {
+      io.err(`error: ${e instanceof JudgeConfigError ? e.message : 'invalid judge configuration'}`);
+      return 2;
+    }
   }
   const { runDir } = parsed;
   const resultsPath = join(runDir, 'results.json');
@@ -203,7 +237,19 @@ export async function runScore(args: string[], io: ScoreIo): Promise<number> {
 
   const generationScores = scoreRun(results, cases);
   const retrieval = scoreAll(retrievalInputs(results.cases, cases));
-  const scores = { ...generationScores, retrieval };
+  let judge: JudgeDoc | undefined;
+  if (judgeConfig) {
+    try {
+      const provider = (deps.createJudgeProvider ?? defaultJudgeProvider)(judgeConfig);
+      judge = await judgeRun(results, cases, provider, judgeConfig.model);
+    } catch (e) {
+      io.err(`error: judge failed: ${redact(reason(e), judgeConfig.apiKey)}`);
+      return 1;
+    }
+  }
+  const scores = judge
+    ? { ...generationScores, retrieval, judge }
+    : { ...generationScores, retrieval };
   try {
     const path = await writeScores(runDir, scores);
     const g = scores.generation;
@@ -211,6 +257,12 @@ export async function runScore(args: string[], io: ScoreIo): Promise<number> {
       `score ${results.runId}: ${g.overall.scored} scored, ${g.unscored.count} unscored\nscores: ${path}`,
     );
     for (const l of formatTable(retrieval)) io.out(l);
+    if (judge) {
+      const a = judge.aggregate;
+      io.out(
+        `judge ${judge.model}: ${a.judged} judged, ${a.errors} errors, faithful ${num(a.meanFaithful)}, matches reference ${num(a.meanMatchesReference)}`,
+      );
+    }
     return 0;
   } catch (e) {
     io.err(`error: cannot write scores: ${reason(e)}`);

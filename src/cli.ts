@@ -7,7 +7,7 @@ import { parseRunArgs } from './args.js';
 import { loadGolden } from './golden.js';
 import { DEFAULT_TIMEOUT_MS, runCases, sanitizeTargetUrl } from './runner.js';
 import { makeRunId, writeResults } from './results.js';
-import { runScore } from './score-command.js';
+import { runScore, type ScoreDeps } from './score-command.js';
 import { runValidate } from './validate-command.js';
 
 export interface CliIo {
@@ -15,13 +15,17 @@ export interface CliIo {
   stderr: { write(text: string): unknown };
   /** Per-case timeout in ms; defaults to 60 s. Internal, not a CLI flag. */
   timeoutMs?: number;
+  /** Environment for `score --judge`; defaults to `process.env`. */
+  env?: Record<string, string | undefined>;
+  /** Judge provider factory for `score --judge`; tests inject a fake. */
+  createJudgeProvider?: ScoreDeps['createJudgeProvider'];
 }
 
 const USAGE =
   'usage: eval-harness run --golden <path> --target <baseUrl> [--out <dir>] [--concurrency <n>] [--label <text>]';
 
 const TOP_USAGE =
-  'usage: eval-harness <command>\n\ncommands:\n  run --golden <path> --target <baseUrl>  call the target and store raw results\n  validate <path>  validate a golden case file\n  score <run-dir> [--golden <path>]  score a run (retrieval and generation) against the golden set';
+  'usage: eval-harness <command>\n\ncommands:\n  run --golden <path> --target <baseUrl>  call the target and store raw results\n  validate <path>  validate a golden case file\n  score <run-dir> [--golden <path>] [--judge]  score a run (retrieval and generation) against the golden set; --judge adds an LLM judge (needs JUDGE_MODEL and OPENROUTER_API_KEY)';
 
 /** Runs the CLI and returns the exit code. Never throws. */
 export async function main(argv: readonly string[], io: CliIo): Promise<number> {
@@ -33,10 +37,14 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
     });
   }
   if (command === 'score') {
-    return runScore(rest, {
-      out: (s) => io.stdout.write(`${s}\n`),
-      err: (s) => io.stderr.write(`${s}\n`),
-    });
+    return runScore(
+      rest,
+      {
+        out: (s) => io.stdout.write(`${s}\n`),
+        err: (s) => io.stderr.write(`${s}\n`),
+      },
+      { env: io.env ?? process.env, createJudgeProvider: io.createJudgeProvider },
+    );
   }
   if (command !== 'run') {
     io.stderr.write(
