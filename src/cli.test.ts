@@ -291,6 +291,48 @@ describe('main score (W3)', () => {
   });
 });
 
+describe('main diff (W4)', () => {
+  test('diff on two scored runs exits 0, prints the summary and writes diff.json', async () => {
+    stub = await startStub((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ answer: 'a', abstained: false, citations: [], retrieved: [] }));
+    });
+    const out = join(dir, 'out');
+    const golden = fixture('valid.jsonl');
+    for (let i = 0; i < 2; i++) {
+      const r = await run(['run', '--golden', golden, '--target', stub.url, '--out', out]);
+      expect(r.code).toBe(0);
+    }
+    const runIds = (await readdir(out)).sort();
+    expect(runIds).toHaveLength(2);
+    const baseDir = join(out, runIds[0] as string);
+    const newDir = join(out, runIds[1] as string);
+    for (const d of [baseDir, newDir]) {
+      const s = await run(['score', d]);
+      expect(s.code).toBe(0);
+    }
+
+    const r = await run(['diff', baseDir, newDir]);
+    expect(r.code).toBe(0);
+    expect(r.err).toBe('');
+    expect(r.out).toContain('regressions 0, improvements 0');
+    expect(r.out).toContain('deltas (new - baseline):');
+    expect(r.out).toContain(`diff: ${join(newDir, 'diff.json')}`);
+    const diff = JSON.parse(await readFile(join(newDir, 'diff.json'), 'utf8')) as {
+      counts: { regressions: number; improvements: number };
+    };
+    expect(diff.counts.regressions).toBe(0);
+    expect(diff.counts.improvements).toBe(0);
+  });
+
+  test('diff with a missing argument exits 2 with the diff usage', async () => {
+    const r = await run(['diff', dir]);
+    expect(r.code).toBe(2);
+    expect(r.out).toBe('');
+    expect(r.err).toContain('usage: eval-harness diff <baselineRunDir> <newRunDir> [--force]');
+  });
+});
+
 describe('main validate', () => {
   test('S1: validate on a valid file exits 0 and prints the summary', async () => {
     const r = await run(['validate', fixture('valid.jsonl')]);
@@ -334,6 +376,7 @@ describe('main validate', () => {
     expect(r.err).toContain('validate <path>');
     expect(r.err).toContain('run --golden');
     expect(r.err).toContain('score <run-dir>');
+    expect(r.err).toContain('diff <baselineRunDir> <newRunDir>');
   });
 
   test('no command exits 2 and lists both commands', async () => {

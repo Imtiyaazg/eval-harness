@@ -55,6 +55,25 @@ export async function writeScores(runDir: string, doc: unknown): Promise<string>
   return finalPath;
 }
 
+/**
+ * Writes `<runDir>/diff.json` through a temp file and a rename. An existing
+ * `diff.json` is overwritten, so a re-diff works. `runDir` must exist.
+ * Leaves no temp file on failure. Returns the path of `diff.json`. Throws on any failure.
+ */
+export async function writeDiff(runDir: string, doc: unknown): Promise<string> {
+  const finalPath = join(runDir, 'diff.json');
+  const tmpPath = join(runDir, 'diff.json.tmp');
+  try {
+    const json = JSON.stringify(doc, null, 2);
+    await writeFile(tmpPath, `${json}\n`);
+    await rename(tmpPath, finalPath);
+  } catch (err) {
+    await rm(tmpPath, { force: true });
+    throw err;
+  }
+  return finalPath;
+}
+
 export type ScoreStatus = 'ok' | 'error';
 
 export interface RetrievedItem {

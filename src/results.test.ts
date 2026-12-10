@@ -7,6 +7,7 @@ import {
   makeRunId,
   parseResults,
   resolveGoldenPath,
+  writeDiff,
   writeResults,
   writeScores,
 } from './results.js';
@@ -85,6 +86,31 @@ describe('writeResults', () => {
     await expect(writeResults(dir, 'run-1', circular)).rejects.toThrow();
     expect(existsSync(join(dir, 'run-1', 'results.json'))).toBe(false);
     expect(existsSync(join(dir, 'run-1', 'results.json.tmp'))).toBe(false);
+  });
+});
+
+describe('writeDiff', () => {
+  it('writes diff.json into the run dir', async () => {
+    const path = await writeDiff(dir, { a: 1 });
+    expect(path).toBe(join(dir, 'diff.json'));
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ a: 1 });
+    expect(existsSync(`${path}.tmp`)).toBe(false);
+  });
+
+  it('overwrites an existing diff.json', async () => {
+    await writeDiff(dir, { a: 1 });
+    const path = await writeDiff(dir, { a: 2 });
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ a: 2 });
+    expect(existsSync(`${path}.tmp`)).toBe(false);
+  });
+
+  it('keeps the old diff.json and leaves no temp file when writing fails', async () => {
+    await writeDiff(dir, { a: 1 });
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    await expect(writeDiff(dir, circular)).rejects.toThrow();
+    expect(JSON.parse(await readFile(join(dir, 'diff.json'), 'utf8'))).toEqual({ a: 1 });
+    expect(existsSync(join(dir, 'diff.json.tmp'))).toBe(false);
   });
 });
 

@@ -1,7 +1,7 @@
 # eval-harness
 
 A CLI for evaluating LLM-backed systems against a versioned golden set. The first planned target is the rag-bot HTTP
-service. The runner, the golden-set validator and the deterministic generation checks and retrieval metrics (`score`) are implemented. An optional LLM judge for answer faithfulness is available through `score --judge`. Thresholds and diffing are not implemented.
+service. The runner, the golden-set validator and the deterministic generation checks and retrieval metrics (`score`) are implemented. An optional LLM judge for answer faithfulness is available through `score --judge`. Diffing two scored runs is available through `diff`. Thresholds are not implemented.
 
 Use Node 24 and pnpm, then run:
 
@@ -159,6 +159,24 @@ The rag-bot response shape is not verified against this repo. These assumptions 
   arrays of objects, each with a string `chunkId`. An entry that breaks this makes the case unscored, with a reason.
 
 If a real rag-bot response differs, the likely symptom is false citation failures or many unscored cases.
+
+## Diff two scored runs
+
+```sh
+eval-harness diff <baselineRunDir> <newRunDir> [--force]
+```
+
+Reads `scores.json` from both run directories, which must already be scored, and compares them without calling the
+target or the judge. It prints the metric deltas (new minus baseline), overall and per case type, then the cases that
+newly fail (regressions), newly pass (improvements), cannot be compared (unscored in either run) or exist in only one
+run. A case is listed as a regression or improvement only when it is present and scored in both runs.
+
+- The golden sha256 must match. If it differs, the command exits 1 and names both hashes, unless `--force` is given.
+  With `--force` it prints a warning and records `forced: true` in `diff.json`.
+- The result is written to `<newRunDir>/diff.json` atomically. A re-diff overwrites it. The baseline directory is never
+  modified.
+- Exit codes: `0` on a completed diff, even with regressions; `1` for unusable inputs or a golden hash mismatch without
+  `--force`; `2` for a usage error. Regressions do not fail the command.
 
 ## Judge faithfulness with `score --judge`
 
