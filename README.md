@@ -1,7 +1,7 @@
 # eval-harness
 
 A CLI for evaluating LLM-backed systems against a versioned golden set. The first planned target is the rag-bot HTTP
-service. The runner, the golden-set validator and the deterministic generation checks and retrieval metrics (`score`) are implemented. An optional LLM judge for answer faithfulness is available through `score --judge`. Diffing two scored runs is available through `diff`. Thresholds are not implemented.
+service. The runner, the golden-set validator and the deterministic generation checks and retrieval metrics (`score`) are implemented. An optional LLM judge for answer faithfulness is available through `score --judge`. Diffing two scored runs is available through `diff`. A threshold gate for CI is available through `gate`.
 
 Use Node 24 and pnpm, then run:
 
@@ -177,6 +177,54 @@ run. A case is listed as a regression or improvement only when it is present and
   modified.
 - Exit codes: `0` on a completed diff, even with regressions; `1` for unusable inputs or a golden hash mismatch without
   `--force`; `2` for a usage error. Regressions do not fail the command.
+
+## Gate a run against thresholds
+
+```sh
+eval-harness gate <runDir> --config <thresholds.json> [--baseline <runDir>]
+```
+
+Reads `<runDir>/scores.json`, checks the run against the limits in the config file, and sets an exit code that CI can gate on. It makes no network calls and writes no files. Pass another scored run directory with `--baseline` to enable the drop checks.
+
+The config is JSON. The numbers below are placeholders that show the shape, not recommended thresholds. Choose real values from measured run-to-run variance.
+
+```json
+{
+  "minimums": { "hit@3": 0.6, "mrr": 0.5, "abstentionAccuracy": 0.8, "citationCorrectness": 0.7, "faithfulness": 0.8 },
+  "maxDrops": { "mrr": 0.05, "faithfulness": 0.1 }
+}
+```
+
+- `minimums` maps a metric to the lowest allowed value. `maxDrops` maps a metric to the largest allowed fall from the baseline value to the run value. Both are optional objects, but at least one limit must be set. Unknown top-level keys are rejected.
+- Every limit is a number from 0 to 1.
+- Metric names: `hit@<k>` for any positive integer `k` (for example `hit@3`), `mrr`, `abstentionAccuracy`, `citationCorrectness` and `faithfulness`. Any other name is rejected.
+- Drops are absolute differences on the metric's own scale. Drop checks run only with `--baseline`. Without a baseline they are skipped, the output says so, and minimums are still checked.
+
+Rules:
+
+- A value equal to its limit passes.
+- A metric in the config that the run does not contain fails as missing. For example, `faithfulness` is missing when the run was scored without `--judge`. A metric not in the config is ignored.
+- A metric in `maxDrops` that the baseline does not contain is reported as a note and does not fail the gate.
+
+Exit codes:
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | Every limit holds. |
+| 1 | One or more limits fail. Each failed metric is listed. |
+| 2 | Usage error, or the config, run or baseline cannot be read or is invalid. The message names the file and the problem. |
+
+File and config errors are found before any limit is checked, so an input error gives exit 2 and no failure list.
+
+Output: a pass prints `gate passed` on stdout, followed by any notes. A failure prints one `FAIL` line per failed metric on stdout:
+
+```text
+FAIL mrr: 0.4210 < minimum 0.5000
+FAIL faithfulness: missing from run (limit 0.8000)
+FAIL mrr: dropped 0.1500 (baseline 0.6000, run 0.4500), allowed drop 0.0500
+```
+
+Errors go to stderr with an `error:` prefix. Values are shown to four decimal places.
 
 ## Judge faithfulness with `score --judge`
 
