@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { main } from './cli.js';
+import { GATE_USAGE } from './gate-command.js';
 import { FakeJudgeProvider } from './judge.js';
 import { USAGE as VALIDATE_USAGE } from './validate-command.js';
 import { startStub, type StubHandler, type StubServer } from './test-support/stub-server.js';
@@ -333,6 +334,37 @@ describe('main diff (W4)', () => {
   });
 });
 
+describe('main gate (W4)', () => {
+  test('gate with no arguments exits 2 with the gate usage', async () => {
+    const r = await run(['gate']);
+    expect(r.code).toBe(2);
+    expect(r.out).toBe('');
+    expect(r.err).toContain(GATE_USAGE);
+  });
+
+  test('gate with a missing config exits 2 through runGate', async () => {
+    const r = await run(['gate', dir, '--config', join(dir, 'nope.json')]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('cannot read config');
+  });
+
+  test('gate with every metric at its minimum exits 0 and says it passed', async () => {
+    await writeFile(join(dir, 'scores.json'), JSON.stringify({ retrieval: { overall: { meanMrr: 0.9 } } }));
+    await writeFile(join(dir, 'thresholds.json'), JSON.stringify({ minimums: { mrr: 0.5 } }));
+    const r = await run(['gate', dir, '--config', join(dir, 'thresholds.json')]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('gate passed');
+  });
+
+  test('gate with a metric below its minimum exits 1 and names value and limit', async () => {
+    await writeFile(join(dir, 'scores.json'), JSON.stringify({ retrieval: { overall: { meanMrr: 0.1 } } }));
+    await writeFile(join(dir, 'thresholds.json'), JSON.stringify({ minimums: { mrr: 0.5 } }));
+    const r = await run(['gate', dir, '--config', join(dir, 'thresholds.json')]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('FAIL mrr: 0.1000 < minimum 0.5000');
+  });
+});
+
 describe('main validate', () => {
   test('S1: validate on a valid file exits 0 and prints the summary', async () => {
     const r = await run(['validate', fixture('valid.jsonl')]);
@@ -377,6 +409,7 @@ describe('main validate', () => {
     expect(r.err).toContain('run --golden');
     expect(r.err).toContain('score <run-dir>');
     expect(r.err).toContain('diff <baselineRunDir> <newRunDir>');
+    expect(r.err).toContain('gate <runDir> --config');
   });
 
   test('no command exits 2 and lists both commands', async () => {

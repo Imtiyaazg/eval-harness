@@ -5,6 +5,7 @@ import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseRunArgs } from './args.js';
 import { runDiff } from './diff-command.js';
+import { runGate } from './gate-command.js';
 import { loadGolden } from './golden.js';
 import { DEFAULT_TIMEOUT_MS, runCases, sanitizeTargetUrl } from './runner.js';
 import { makeRunId, writeResults } from './results.js';
@@ -26,7 +27,7 @@ const USAGE =
   'usage: eval-harness run --golden <path> --target <baseUrl> [--out <dir>] [--concurrency <n>] [--label <text>]';
 
 const TOP_USAGE =
-  'usage: eval-harness <command>\n\ncommands:\n  run --golden <path> --target <baseUrl>  call the target and store raw results\n  validate <path>  validate a golden case file\n  score <run-dir> [--golden <path>] [--judge]  score a run (retrieval and generation) against the golden set; --judge adds an LLM judge (needs JUDGE_MODEL and OPENROUTER_API_KEY)\n  diff <baselineRunDir> <newRunDir> [--force]  compare two scored runs and write diff.json in the new run directory';
+  'usage: eval-harness <command>\n\ncommands:\n  run --golden <path> --target <baseUrl>  call the target and store raw results\n  validate <path>  validate a golden case file\n  score <run-dir> [--golden <path>] [--judge]  score a run (retrieval and generation) against the golden set; --judge adds an LLM judge (needs JUDGE_MODEL and OPENROUTER_API_KEY)\n  diff <baselineRunDir> <newRunDir> [--force]  compare two scored runs and write diff.json in the new run directory\n  gate <runDir> --config <thresholds.json> [--baseline <runDir>]  check a scored run against thresholds; exit 0 pass, 1 threshold failure, 2 usage or file error';
 
 /** Runs the CLI and returns the exit code. Never throws. */
 export async function main(argv: readonly string[], io: CliIo): Promise<number> {
@@ -49,6 +50,12 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
   }
   if (command === 'diff') {
     return runDiff(rest, {
+      out: (s) => io.stdout.write(`${s}\n`),
+      err: (s) => io.stderr.write(`${s}\n`),
+    });
+  }
+  if (command === 'gate') {
+    return runGate(rest, {
       out: (s) => io.stdout.write(`${s}\n`),
       err: (s) => io.stderr.write(`${s}\n`),
     });
